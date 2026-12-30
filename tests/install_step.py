@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import responsive as R
 from playwright.sync_api import sync_playwright
 
-SHOTS = os.path.join(R.APP, "..", "screenshots", "install-step"); os.makedirs(SHOTS, exist_ok=True)
+SHOTS = os.environ.get("INSTALL_SHOTS") or os.path.join(R.APP, "..", "screenshots", "install-step"); os.makedirs(SHOTS, exist_ok=True)
 CHROME_IOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1"
 INSTA_IOS = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/22C152 Instagram 360.0.0.30.109 (iPhone13,3; iOS 18_2; en_US; en; scale=3.00; 1170x2532)"
 WA_ANDROID = "Mozilla/5.0 (Linux; Android 14; SM-A546E Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 WhatsApp/2.24"
@@ -111,10 +111,13 @@ def checks(b):
     c.close()
     # --- iOS Safari
     c, p = context(b, IOS); fresh(p); open_join(p)
-    ok("iOS Safari: 3-step tutorial", variant(p) == "ios-safari" and p.locator(".inst-step").count() == 3 and p.locator(".inst-step svg").count() == 3, variant(p))
+    p.wait_for_function("[...document.querySelectorAll('.inst-shot')].every(i => i.complete)", timeout=10000)
+    ok("iOS Safari: 4-step tutorial with 3 real screenshots (v1.0.17)", variant(p) == "ios-safari" and p.locator(".inst-step").count() == 4
+       and p.evaluate("[...document.querySelectorAll('.inst-step .inst-shot')].filter(i => i.naturalWidth === 640 && i.alt).length") == 3
+       and p.locator(".inst-step svg, .inst-step canvas").count() == 0, variant(p))
     ok("iOS: no manifest link (Add to Home Screen saves the current page)", p.evaluate("!document.querySelector('link[rel=manifest]')"))
     ok("iOS: address while on the step = join link with the event code (?e=JOIN01)", p.evaluate("location.search") == "?e=JOIN01" and p.evaluate("location.hash") == "#/e/JOIN01", p.url)
-    txt = p.inner_text(".inst"); ok("iOS: steps name Kongsi / Tambah ke Skrin Utama / Tambah", all(s in txt for s in ("Kongsi", "Tambah ke Skrin Utama", "Tambah")), txt[:200])
+    txt = p.inner_text(".inst"); ok("iOS: steps name ••• / Kongsi / Lihat Lagi / Tambah ke Skrin Utama / Tambah + older-iOS note", all(s in txt for s in ("•••", "Kongsi", "Lihat Lagi", "Tambah ke Skrin Utama", "Tambah", "Pada iOS lama")), txt[:300])
     p.click("#inst-cont"); p.wait_for_selector("#f-join")
     ok("iOS: Teruskan -> name form", p.locator("#f-join").count() == 1)
     p.goto("about:blank"); p.goto(R.BASE + "?e=JOIN01"); p.wait_for_selector("#inst-cont, #f-join"); p.wait_for_timeout(300)
@@ -164,6 +167,7 @@ def shots(b):
                 if dname.startswith("land") and vname not in ("1-android", "3-ios-safari"): continue
                 for lang in (("ms", "en") if dname == "iphone12" and vname == "3-ios-safari" else ("ms",)):
                     R.s_install(p, plat, lang=lang, prompt=prompt)
+                    p.wait_for_function("[...document.querySelectorAll('img')].every(i => i.complete)", timeout=10000)
                     res = p.evaluate(R.CHECK_JS); issues = {k: v for k, v in res.items() if v and k not in ("viewfinder", "deckBottom", "vh")}
                     ok(f"layout {theme} {dname} {vname} {lang}: no overflow / overlaps / small taps", not issues, json.dumps(issues)[:300])
                     p.screenshot(path=os.path.join(SHOTS, f"{theme}-{dname}-{vname}{'-en' if lang == 'en' else ''}.png"), full_page=True)

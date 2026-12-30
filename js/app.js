@@ -698,10 +698,14 @@ function viewInstall(code, ev) {
         <p class="inst-hint" id="inst-manual">${inapp ? t("inst_android_inapp") : t("inst_manual")}</p>
         ${inapp ? linkRow : ""}`;
     } else if (p === "ios-safari") {
+      // v1.0.17: Hale's real iOS 26 Safari screenshots (dark mode), target row highlighted in the image. Step 4 is text only.
+      const shots = [["ios-1-share", 346], ["ios-2-more", 269], ["ios-3-home", 177]];
       mid = `<ol class="inst-steps" aria-label="${esc(t("inst_steps_label"))}">
-        ${["share", "addhome", "confirm"].map((k, i) => `<li class="inst-step"><div class="inst-pic">${art("installArt", k)}</div>
-          <div class="inst-txt"><span class="inst-n" aria-hidden="true">${i + 1}</span><p>${t("inst_ios_s" + (i + 1))}</p></div></li>`).join("")}
+        ${[1, 2, 3, 4].map((n) => { const s = shots[n - 1];
+          return `<li class="inst-step inst-step-shot"><div class="inst-txt"><span class="inst-n" aria-hidden="true">${n}</span><p>${t("inst_ios_s" + n)}</p></div>
+          ${s ? `<img class="inst-shot" src="img/install/${s[0]}.webp" width="640" height="${s[1]}" alt="${esc(t("inst_ios_alt" + n))}" decoding="async">` : ""}</li>`; }).join("")}
         </ol>
+        <p class="inst-note inst-old">${t("inst_ios_old")}</p>
         <p class="inst-note">${t("inst_ios_after")}</p>`;
     } else {
       mid = `<div class="inst-hero">${art("installArt", "safari")}</div>
