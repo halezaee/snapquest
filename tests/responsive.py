@@ -103,6 +103,7 @@ def api_response(body):
     if a == "event_public":
         e = ev(code, LONG if code != "FULL01" else "Majlis Penuh", used=12 if code != "FULL01" else 50); e.pop("photos")
         return 200, dict(event=e)
+    if a == "delete_photos": ids = body.get("photo_ids") or []; return 200, dict(deleted=len(ids), ids=ids, refunded=len(ids), refund=True)
     if a == "guest_me": return 200, guest_me(str(body.get("code") or "") or "LIVE01")
     return 200, {}
 
@@ -189,7 +190,7 @@ CHECK_JS = r"""
     }
   }
   // flex/grid siblings overlapping each other
-  document.querySelectorAll('.row, .btngrid, .guest-h, .mbar, .cam-top, .cam-deck, .tabs, .stats, .seg, .stepper, .topbar, .swatches, .sp-row, .stamp-prev').forEach(c => {
+  document.querySelectorAll('.row, .btngrid, .guest-h, .mbar, .cam-top, .cam-deck, .tabs, .stats, .seg, .stepper, .topbar, .swatches, .sp-row, .stamp-prev, .selbar, .sel-btns, .galbar').forEach(c => {
     if (!vis(c)) return;
     const k = [...c.children].filter(vis).map(e => [e, e.getBoundingClientRect()]);
     for (let i = 0; i < k.length; i++) for (let j = i + 1; j < k.length; j++) {
@@ -231,6 +232,14 @@ def s_viewer(page):
     go(page, "#/ev/LIVE01?tab=gallery", ".thumb img"); page.click(".thumb >> nth=0"); page.wait_for_selector(".modal img"); page.wait_for_timeout(500)
 def s_dialog(page):
     go(page, "#/ev/LIVE01?tab=settings", "#del"); page.click("#del"); page.wait_for_selector(".dialog"); page.wait_for_timeout(200)
+def s_select(page, lang="ms"):  # v1.0.12 select mode: 3 photos + one guest's "select all"
+    go(page, "#/ev/LIVE01?tab=gallery", ".thumb img", lang=lang, wait=900); page.click("#selon"); page.wait_for_selector(".selbar")
+    for i in (0, 1, 5): page.click(f".guest-sec >> nth=0 >> .thumb >> nth={i}")
+    page.click("[data-selg=g2]"); page.wait_for_timeout(200)
+def s_selconfirm(page):
+    s_select(page); page.click("#seldel"); page.wait_for_selector(".dialog .dlg-note"); page.wait_for_timeout(200)
+def s_viewerdel(page):
+    s_viewer(page); page.click("#vdel"); page.wait_for_selector(".dialog"); page.wait_for_timeout(200)
 def s_newkbd(page):  # name input focused (keyboard): field must stay visible
     go(page, "#/new", "#f-new"); page.fill("#n", LONG); page.focus("#shots")
 
@@ -257,6 +266,10 @@ SCREENS = [
     ("20-my-events-en", lambda p: go(p, "#/events", ".evitem", lang="en")),
     ("21-dash-settings-en", lambda p: go(p, "#/ev/LIVE01?tab=settings", "#del", lang="en")),
     ("22-new-event-en", lambda p: go(p, "#/new", "#f-new", lang="en")),
+    ("24-select-mode", s_select),
+    ("25-select-confirm", s_selconfirm),
+    ("26-viewer-delete", s_viewerdel),
+    ("27-select-mode-en", lambda p: s_select(p, "en")),
 ]
 
 DENY_JS = """try { if (localStorage.getItem('sqtest_deny') === '1' && navigator.mediaDevices) {
@@ -286,7 +299,7 @@ def main():
                 try:
                     fn(page)
                     res = page.evaluate(CHECK_JS)
-                    page.screenshot(path=os.path.join(OUT, vname, sname + ".png"), full_page=not sname.startswith(("05", "06", "16", "18")))
+                    page.screenshot(path=os.path.join(OUT, vname, sname + ".png"), full_page=not sname.startswith(("05", "06", "16", "18", "25", "26")))
                 except Exception as e:
                     res = {"error": str(e).split("\n")[0]}
                 report[sname] = res

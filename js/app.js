@@ -88,11 +88,11 @@ function evStatus(ev) {
   if (ev.ended) return "ended";
   return ev.event_date > todayMYT() ? "upcoming" : "live";
 }
-function confirmDialog(msg, { input = null, danger = false } = {}) {
+function confirmDialog(msg, { input = null, danger = false, note = "", okText = "", icon = "" } = {}) {
   return new Promise((res) => {
-    const d = document.createElement("div"); d.className = "dialog";
-    d.innerHTML = `<div class="card"><p>${esc(msg)}</p>${input !== null ? `<input class="input code" id="dlg-in" autocomplete="off">` : ""}
-      <div class="btngrid" style="margin-top:14px"><button class="btn ghost" data-v="0">${t("cancel")}</button><button class="btn ${danger ? "danger" : ""}" data-v="1">${t("ok")}</button></div></div>`;
+    const d = document.createElement("div"); d.className = "dialog"; d.setAttribute("role", "alertdialog"); d.setAttribute("aria-modal", "true");
+    d.innerHTML = `<div class="card">${icon ? `<div class="dlg-ic">${icon}</div>` : ""}<p class="dlg-msg">${esc(msg)}</p>${note ? `<p class="dlg-note">${esc(note)}</p>` : ""}${input !== null ? `<input class="input code" id="dlg-in" autocomplete="off">` : ""}
+      <div class="btngrid" style="margin-top:14px"><button class="btn ghost" data-v="0">${t("cancel")}</button><button class="btn ${danger ? "danger" : ""}" data-v="1">${esc(okText || t("ok"))}</button></div></div>`;
     document.body.appendChild(d);
     const stop = fitVisualViewport(d);
     d.addEventListener("click", (e) => {
@@ -358,7 +358,7 @@ async function viewCreate() {
 async function viewHost(code, tab) {
   const u = await needHost(); if (!u) return;
   render(shell({ hero: "small", back: "#/events", body: spinner() }));
-  let data;
+  let data, sel = null; // sel: Set of selected photo ids while the gallery is in select mode
   const load = async () => { data = await call("host_event", { code }, { host: true }); };
   try { await load(); } catch (e) {
     if (e.code === "login_required") { location.hash = "#/login"; return; }
@@ -383,7 +383,7 @@ async function viewHost(code, tab) {
       </div>
       </div>
       <section class="card dash-main tab-${tab}" id="tabbody"></section>` }));
-    $$("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; history.replaceState(null, "", `#/ev/${code}?tab=${tab}`); draw(); }));
+    $$("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; sel = null; history.replaceState(null, "", `#/ev/${code}?tab=${tab}`); draw(); }));
     ({ qr: drawQR, gallery: drawGallery, settings: drawSettings })[tab]?.($("#tabbody"));
   };
 
@@ -407,23 +407,85 @@ async function viewHost(code, tab) {
     $("#pr").onclick = () => window.print();
   }
 
+  // gallery (v1.0.12: host can delete photos: trash in the viewer, "Pilih" select mode for bulk / per-guest delete)
+  function eventLive() { const ev = data.event; return !ev.ended && Date.now() < new Date(ev.ends_at).getTime(); }
+  async function deletePhotos(ids) {
+    if (!ids.length) return false;
+    const ok = await confirmDialog(t("del_confirm", { n: ids.length }), { danger: true, okText: t("del_ok"), icon: art("icon", "trash"), note: eventLive() ? t("del_refund") : "" });
+    if (!ok) return false;
+    let gone = [], refund = false;
+    try {
+      for (let i = 0; i < ids.length; i += 200) {
+        const r = await call("delete_photos", { code, photo_ids: ids.slice(i, i + 200) }, { host: true });
+        gone = gone.concat(r.ids || []); refund = refund || !!r.refund;
+      }
+    } catch (e) { toast(errMsg(e), true); if (!gone.length) return false; }
+    // update the gallery in place (no reload): photos, counts, refunded shots
+    const set = new Set(gone);
+    data.guests.forEach((g) => {
+      const n = g.photos.filter((p) => set.has(p.id)).length;
+      g.photos = g.photos.filter((p) => !set.has(p.id));
+      if (refund && n) g.shots_used = Math.max(0, g.shots_used - n);
+    });
+    data.stats.photos = data.guests.reduce((a, g) => a + g.photos.length, 0);
+    data.stats.shots_taken = data.guests.reduce((a, g) => a + g.shots_used, 0);
+    sel?.forEach((id) => { if (set.has(id)) sel.delete(id); });
+    if (sel && !data.stats.photos) sel = null;
+    refreshDash();
+    toast(t("del_done", { n: gone.length }));
+    return true;
+  }
+  function refreshDash() { // redraw the gallery + counters without re-rendering the page (keeps scroll)
+    const y = window.scrollY;
+    const tb = $('[data-tab="gallery"]'); if (tb) tb.textContent = `${t("tab_gallery")} (${data.stats.photos})`;
+    const sv = $$(".stats .stat b"); if (sv[1]) sv[1].textContent = data.stats.shots_taken;
+    if (tab === "gallery") drawGallery($("#tabbody"));
+    window.scrollTo(0, y);
+  }
+
   function drawGallery(el) {
     const withPhotos = data.guests.filter((g) => g.photos.length);
     const flat = []; data.guests.forEach((g) => g.photos.forEach((p) => flat.push({ ...p, guest: g.name })));
-    el.innerHTML = `
-      <div class="row noprint" style="margin-bottom:14px">
+    const selecting = !!sel;
+    el.classList.toggle("selecting", selecting);
+    const top = selecting ? `
+      <div class="selbar noprint" role="toolbar">
+        <span class="sel-n" id="seln" aria-live="polite">${sel.size ? t("sel_n", { n: sel.size }) : t("sel_hint")}</span>
+        <div class="sel-btns"><button class="btn danger sm grow" id="seldel" ${sel.size ? "" : "disabled"}>${art("icon", "trash")} ${t("del_n", { n: sel.size })}</button>
+        <button class="btn ghost sm" id="selx">${t("sel_cancel")}</button></div>
+      </div>` : `
+      <div class="row noprint galbar" style="margin-bottom:14px">
         <button class="btn sm grow" id="zipall" ${flat.length ? "" : "disabled"}>${art("icon", "dl")} ${t("dl_all")}</button>
+        <button class="btn ghost sm" id="selon" ${flat.length ? "" : "disabled"}>${t("sel_mode")}</button>
         <button class="btn ghost sm icon-sm" id="rf" aria-label="refresh">↻</button>
       </div>
-      <div id="zipbar" hidden><div class="bar"><i></i></div><p class="small muted center" id="ziptxt"></p></div>
+      <div id="zipbar" hidden><div class="bar"><i></i></div><p class="small muted center" id="ziptxt"></p></div>`;
+    const allSel = (g) => g.photos.every((p) => sel.has(p.id));
+    el.innerHTML = `${top}
       ${withPhotos.length ? withPhotos.map((g) => `
         <div class="guest-sec">
           <div class="guest-h"><b>${esc(g.name)}</b><span class="gh-r"><span class="muted small">${t("guest_n", { n: g.photos.length })}</span>
-            <button class="btn ghost sm" data-zip="${g.id}">${t("dl_guest")}</button></span></div>
-          <div class="thumbs">${g.photos.map((p) => `<button class="thumb" data-pid="${p.id}"><img loading="lazy" src="${esc(p.thumb)}" alt=""><span class="n">${p.seq}</span></button>`).join("")}</div>
+            ${selecting ? `<button class="btn ghost sm" data-selg="${g.id}" aria-pressed="${allSel(g)}">${allSel(g) ? t("sel_none") : t("sel_all")}</button>`
+              : `<button class="btn ghost sm" data-zip="${g.id}">${t("dl_guest")}</button>`}</span></div>
+          <div class="thumbs">${g.photos.map((p) => `<button class="thumb${selecting && sel.has(p.id) ? " on" : ""}" data-pid="${p.id}"${selecting ? ` aria-pressed="${sel.has(p.id)}"` : ""}><img loading="lazy" src="${esc(p.thumb)}" alt=""><span class="n">${p.seq}</span>${selecting ? `<span class="ck" aria-hidden="true"></span>` : ""}</button>`).join("")}</div>
         </div>`).join("") : `<div class="empty">${art("cameraArt")}<p>${t("no_photos")}</p></div>`}
       ${data.guests.filter((g) => !g.photos.length).length ? `<p class="muted small">${t("guests")}: ${data.guests.filter((g) => !g.photos.length).map((g) => esc(g.name)).join(", ")} (0)</p>` : ""}`;
-    $$("[data-pid]", el).forEach((b) => b.onclick = () => viewer(flat, flat.findIndex((p) => p.id === b.dataset.pid), data.event.name));
+    if (selecting) {
+      const upd = () => {
+        $$("[data-pid]", el).forEach((b) => { const on = sel.has(b.dataset.pid); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+        $$("[data-selg]", el).forEach((b) => { const g = data.guests.find((x) => x.id === b.dataset.selg); const a = allSel(g); b.textContent = a ? t("sel_none") : t("sel_all"); b.setAttribute("aria-pressed", String(a)); });
+        $("#seln").textContent = sel.size ? t("sel_n", { n: sel.size }) : t("sel_hint");
+        const d = $("#seldel"); d.disabled = !sel.size; d.innerHTML = `${art("icon", "trash")} ${t("del_n", { n: sel.size })}`;
+      };
+      $$("[data-pid]", el).forEach((b) => b.onclick = () => { const id = b.dataset.pid; sel.has(id) ? sel.delete(id) : sel.add(id); upd(); });
+      $$("[data-selg]", el).forEach((b) => b.onclick = () => { const g = data.guests.find((x) => x.id === b.dataset.selg); const a = allSel(g); g.photos.forEach((p) => a ? sel.delete(p.id) : sel.add(p.id)); upd(); });
+      $("#selx").onclick = () => { sel = null; drawGallery(el); };
+      $("#seldel").onclick = () => deletePhotos([...sel]);
+      return;
+    }
+    $$("[data-pid]", el).forEach((b) => b.onclick = () => viewer(flat, flat.findIndex((p) => p.id === b.dataset.pid), data.event.name,
+      { onDelete: async (p) => deletePhotos([p.id]) }));
+    $("#selon").onclick = () => { sel = new Set(); drawGallery(el); };
     $("#rf").onclick = async () => { await load(); draw(); };
     $("#zipall").onclick = () => zipPhotos(flat, data.event.name);
     $$("[data-zip]", el).forEach((b) => b.onclick = () => { const g = data.guests.find((x) => x.id === b.dataset.zip); zipPhotos(g.photos.map((p) => ({ ...p, guest: g.name })), data.event.name + " - " + g.name); });
@@ -469,7 +531,7 @@ async function viewHost(code, tab) {
   }
 
   draw();
-  const timer = setInterval(async () => { if (tab === "gallery" && !$(".modal") && document.visibilityState === "visible") { try { await load(); draw(); } catch {} } }, 45000);
+  const timer = setInterval(async () => { if (tab === "gallery" && !sel && !$(".modal") && !$(".dialog") && document.visibilityState === "visible") { try { await load(); draw(); } catch {} } }, 45000);
   cleanup = () => clearInterval(timer);
 }
 
@@ -525,11 +587,12 @@ async function saveBlob(blob, name) {
 }
 const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || "photo";
 
-function viewer(list, idx, title) {
+function viewer(list, idx, title, { onDelete = null } = {}) {
   if (idx < 0) return;
   const m = document.createElement("div"); m.className = "modal"; m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true"); document.body.appendChild(m);
   const key = (e) => {
     if (!m.isConnected) return document.removeEventListener("keydown", key);
+    if ($(".dialog")) return;
     if (e.key === "Escape") { m.remove(); document.removeEventListener("keydown", key); }
     else if (e.key === "ArrowLeft" && idx) { idx--; show(); }
     else if (e.key === "ArrowRight" && idx < list.length - 1) { idx++; show(); }
@@ -539,10 +602,17 @@ function viewer(list, idx, title) {
     const p = list[idx];
     m.innerHTML = `
       <div class="mbar"><div class="t">${esc(p.guest || title)} · #${p.seq}</div>
-        <div class="row"><button class="btn sm icon-sm" id="vdl" aria-label="${t("download")}">${art("icon", "dl")}</button><button class="btn ghost sm icon-sm" id="vx" aria-label="close">✕</button></div></div>
+        <div class="row">${onDelete ? `<button class="btn danger sm icon-sm" id="vdel" aria-label="${t("del_one")}" title="${t("del_one")}">${art("icon", "trash")}</button>` : ""}<button class="btn sm icon-sm" id="vdl" aria-label="${t("download")}">${art("icon", "dl")}</button><button class="btn ghost sm icon-sm" id="vx" aria-label="close">✕</button></div></div>
       <div class="mimg"><img src="${esc(p.url)}" alt=""></div>
       <div class="mnav"><button class="btn ghost" id="vp" ${idx ? "" : "disabled"}>${t("prev")}</button><button class="btn ghost" id="vn" ${idx < list.length - 1 ? "" : "disabled"}>${t("next")}</button></div>`;
     $("#vx", m).onclick = () => { m.remove(); document.removeEventListener("keydown", key); };
+    if (onDelete) $("#vdel", m).onclick = async () => {
+      if (!(await onDelete(p))) return;
+      list.splice(idx, 1);
+      if (!list.length) { m.remove(); document.removeEventListener("keydown", key); return; }
+      if (idx >= list.length) idx = list.length - 1;
+      show();
+    };
     $("#vp", m).onclick = () => { idx--; show(); };
     $("#vn", m).onclick = () => { idx++; show(); };
     $("#vdl", m).onclick = async () => { const b = await fetch(p.url).then((r) => r.blob()); saveBlob(b, `${safeName(p.guest || title)}-${String(p.seq).padStart(2, "0")}.jpg`); };
@@ -782,7 +852,24 @@ async function viewCamera(code) {
   const vis = () => { if (document.visibilityState === "visible" && mode === "live" && !cam.stream?.active) startLive(cam.facing); };
   document.addEventListener("visibilitychange", vis);
   const tick = setInterval(doFlush, 15000);
-  cleanup = () => { alive = false; cam.stop(); window.removeEventListener("online", online); document.removeEventListener("visibilitychange", vis); clearInterval(tick); preview.destroy(); };
+  // v1.0.12: the host can delete a photo and refund the shot while the event is open -> re-read shots left now and then
+  const resync = async () => {
+    if (!alive || busy || document.visibilityState !== "visible") return;
+    try {
+      const r = await call("guest_me", { gt: guestToken(code) });
+      if (!alive || busy) return;
+      serverLeft = r.guest.shots_left;
+      const was = left; left = serverLeft - (await unreserved());
+      if (r.event.ended && !st.event.ended) { st.event.ended = true; showMsg(`<p>${t("ev_closed_cam")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`); }
+      else if (was <= 0 && left > 0 && mode === "live") { vmsg.hidden = true; $("#fbar").hidden = false; }
+      setCount();
+    } catch {}
+  };
+  const poll = setInterval(resync, 30000);
+  const visSync = () => { if (document.visibilityState === "visible") resync(); };
+  document.addEventListener("visibilitychange", visSync);
+  window.__sqResync = resync; // test hook
+  cleanup = () => { alive = false; cam.stop(); window.removeEventListener("online", online); document.removeEventListener("visibilitychange", vis); document.removeEventListener("visibilitychange", visSync); clearInterval(tick); clearInterval(poll); preview.destroy(); };
   setFilter(filterId);
   startLive("environment");
   doFlush(); updQ();

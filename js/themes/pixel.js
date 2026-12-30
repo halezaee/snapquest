@@ -67,6 +67,7 @@ export function icon(name) {
   else if (name === "roll") c.r(2, 3, 9, 10, W).r(4, 5, 5, 6, "rgba(0,0,0,.6)").r(11, 5, 4, 2, W).r(11, 9, 4, 2, W).r(5, 6, 1, 1, W);
   else if (name === "back") c.r(2, 7, 12, 2, W).r(4, 5, 2, 2, W).r(6, 3, 2, 2, W).r(4, 9, 2, 2, W).r(6, 11, 2, 2, W);
   else if (name === "dl") c.r(7, 1, 2, 9, W).r(4, 7, 2, 2, W).r(10, 7, 2, 2, W).r(5, 8, 6, 2, W).r(6, 10, 4, 1, W).r(2, 13, 12, 2, W);
+  else if (name === "trash") c.r(6, 1, 4, 2, W).r(2, 3, 12, 2, W).r(3, 6, 10, 2, W).r(3, 6, 2, 9, W).r(11, 6, 2, 9, W).r(3, 13, 10, 2, W).r(7, 8, 2, 5, W);
   else if (name === "close") for (let i = 0; i < 12; i++) { c.r(2 + i, 2 + i, 2, 2, W); c.r(12 - i, 2 + i, 2, 2, W); }
   return c.svg();
 }

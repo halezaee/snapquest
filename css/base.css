@@ -177,6 +177,27 @@ label.lbl { display: block; font-weight: 900; margin: 14px 0 6px; font-size: 16p
 .modal .mnav .btn { margin: 0; flex: 1 1 0; min-width: 0; }
 .dialog { position: fixed; inset: 0; z-index: 60; background: rgba(10,10,20,.6); display: grid; place-items: center; padding: 16px max(16px, env(safe-area-inset-right)) 16px max(16px, env(safe-area-inset-left)); overflow-y: auto; }
 .dialog .card { width: 100%; max-width: 420px; margin: 0; }
+.dialog .dlg-ic { width: 56px; height: 56px; margin: 0 auto 10px; display: grid; place-items: center; background: var(--danger); color: #fff; border: var(--border-w) solid var(--ink); border-radius: var(--radius-sm); box-shadow: 0 4px 0 var(--ink); }
+.dialog .dlg-ic svg { width: 30px; height: 30px; image-rendering: var(--pixel-render); }
+.dialog .dlg-msg { font-weight: 900; font-size: 18px; text-align: center; margin: 0 0 6px; overflow-wrap: anywhere; }
+.dialog .dlg-note { text-align: center; margin: 8px 0 0; padding: 8px 10px; background: var(--card-2); border: 2px dashed var(--ink); border-radius: var(--radius-sm); font-weight: 800; font-size: 15px; }
+
+/* ---------- host gallery: select mode + delete (v1.0.12) ---------- */
+.galbar { flex-wrap: wrap; }
+.galbar #zipall { flex: 1 1 11rem; }
+.galbar .btn { margin: 0; }
+.selbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: -4px -4px 14px; padding: 8px; background: var(--card); border: var(--border-w) solid var(--ink); border-radius: var(--radius-sm); box-shadow: 0 4px 0 var(--ink); }
+.selbar .sel-n { flex: 1 1 9rem; min-width: 0; font-weight: 900; overflow-wrap: anywhere; }
+.selbar .sel-btns { display: flex; gap: 8px; flex: 1 1 15rem; min-width: 0; }
+.selbar .sel-btns .btn { margin: 0; white-space: nowrap; gap: 6px; padding-left: 10px; padding-right: 10px; }
+.selbar .sel-btns .grow { flex: 1 1 auto; }
+.selecting .thumb img { transition: opacity .1s; }
+.selecting .thumb.on { outline: 4px solid var(--danger); outline-offset: -4px; }
+.selecting .thumb.on img { opacity: .6; }
+.thumb .ck { position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; background: var(--card); border: 2px solid var(--ink); border-radius: 4px; box-shadow: 0 2px 0 var(--ink); }
+.thumb.on .ck { background: var(--danger); }
+.thumb.on .ck::after { content: ""; position: absolute; left: 6px; top: 2px; width: 6px; height: 11px; border: solid #fff; border-width: 0 3px 3px 0; transform: rotate(45deg); }
+.modal .mbar .btn.danger { border-color: #fff; }
 
 /* ---------- toast / progress ---------- */
 .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 22px); transform: translateX(-50%); z-index: 90; background: var(--ink); color: var(--card); padding: 12px 18px; border-radius: var(--radius-sm); font-weight: 800; max-width: calc(100% - 28px); text-align: center; box-shadow: 0 4px 0 rgba(0,0,0,.3); }

@@ -46,6 +46,7 @@ function stampColor(v: unknown) {
   if (!/^#[0-9a-f]{6}$/.test(s)) fail(400, "bad_color");
   return s;
 }
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const normCode = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 async function rateLimit(key: string, max: number, windowSec: number) {
@@ -195,17 +196,23 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     await rateLimit(`shot:${g.id}`, 40, 60);
     const e = { ends_at: g.ends_at, closed_at: g.closed_at, reveal: g.reveal };
     if (eventState(e).ended) fail(409, "event_ended");
-    const [u] = await sql`update eventcam.guests set shots_used = shots_used + 1
-                          where id = ${g.id} and shots_used < ${g.shots} returning shots_used`;
-    if (!u) fail(409, "no_shots_left");
-    const id = crypto.randomUUID();
-    const base = `${g.eid}/${g.id}/${String(u.shots_used).padStart(3, "0")}-${id}`;
     let taken = b.taken_at ? new Date(b.taken_at) : new Date();
     if (isNaN(taken.getTime()) || Math.abs(taken.getTime() - Date.now()) > 864e5) taken = new Date();
     const filter = ["dazz", "vivid", "bw"].includes(b.filter) ? b.filter : null;
-    await sql`insert into eventcam.photos(id, event_id, guest_id, seq, path, thumb_path, taken_at, filter)
-              values (${id}, ${g.eid}, ${g.id}, ${u.shots_used}, ${base + ".jpg"}, ${base + "_t.jpg"}, ${taken}, ${filter})`;
-    return { photo_id: id, seq: u.shots_used, shots_left: g.shots - u.shots_used, upload: await uploadUrls(base + ".jpg", base + "_t.jpg") };
+    const id = crypto.randomUUID();
+    // v1.0.12: a host delete can refund a shot (shots_used goes down), so seq is no longer shots_used:
+    // it is the guest's highest seq + 1 (the guest row stays locked by the update until commit).
+    const r = await sql.begin(async (tx: any) => {
+      const [u] = await tx`update eventcam.guests set shots_used = shots_used + 1
+                           where id = ${g.id} and shots_used < ${g.shots} returning shots_used`;
+      if (!u) fail(409, "no_shots_left");
+      const [{ seq }] = await tx`select coalesce(max(seq), 0)::int + 1 seq from eventcam.photos where guest_id = ${g.id}`;
+      const base = `${g.eid}/${g.id}/${String(seq).padStart(3, "0")}-${id}`;
+      await tx`insert into eventcam.photos(id, event_id, guest_id, seq, path, thumb_path, taken_at, filter)
+               values (${id}, ${g.eid}, ${g.id}, ${seq}, ${base + ".jpg"}, ${base + "_t.jpg"}, ${taken}, ${filter})`;
+      return { used: u.shots_used, seq, base };
+    });
+    return { photo_id: id, seq: r.seq, shots_left: g.shots - r.used, upload: await uploadUrls(r.base + ".jpg", r.base + "_t.jpg") };
   },
 
   async shot_urls(b) { // re-issue upload URLs for a reserved (pending) shot
@@ -320,6 +327,40 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     const [e2] = await sql`select * from eventcam.events where id = ${e.id}`;
     const [{ used }] = await sql`select count(*)::int used from eventcam.guests where event_id = ${e.id}`;
     return { event: publicEvent(e2, used) };
+  },
+
+  // v1.0.12: host deletes photos (full + thumb objects). While the event is open the guest's shot is refunded
+  // (shots_used - 1 per deleted photo, never below 0), in the same transaction; after it has ended, no refund.
+  async delete_photos(b, req) {
+    const u = await hostUser(req);
+    const e = await ownedEvent(u.id, b.code);
+    const ids = Array.isArray(b.photo_ids) ? [...new Set(b.photo_ids.map((x: unknown) => String(x).toLowerCase()))] as string[] : [];
+    if (!ids.length || ids.length > 200 || ids.some((x) => !UUID_RE.test(x))) fail(400, "bad_photos");
+    const r = await sql.begin(async (tx: any) => {
+      const [ev] = await tx`select * from eventcam.events where id = ${e.id} for update`;
+      const live = !eventState(ev).ended;
+      const rows = await tx`delete from eventcam.photos where event_id = ${e.id} and status = 'done' and id in ${tx(ids)}
+                            returning id, guest_id, path, thumb_path`;
+      let refunded = 0;
+      if (live && rows.length) {
+        const per: Record<string, number> = {};
+        for (const p of rows) per[p.guest_id] = (per[p.guest_id] ?? 0) + 1;
+        for (const [gid, n] of Object.entries(per)) {
+          const [old] = await tx`select shots_used from eventcam.guests where id = ${gid} and event_id = ${e.id} for update`;
+          if (!old) continue;
+          const back = Math.min(n, old.shots_used);
+          if (back > 0) await tx`update eventcam.guests set shots_used = shots_used - ${back} where id = ${gid}`;
+          refunded += back;
+        }
+      }
+      return { rows, live, refunded };
+    });
+    const paths = r.rows.flatMap((p: any) => [p.path, p.thumb_path]);
+    for (let i = 0; i < paths.length; i += 500) {
+      const { error } = await sb.storage.from(BUCKET).remove(paths.slice(i, i + 500));
+      if (error) console.error("delete_photos storage", error);
+    }
+    return { deleted: r.rows.length, ids: r.rows.map((p: any) => p.id), refunded: r.refunded, refund: r.live };
   },
 
   async delete_event(b, req) {
