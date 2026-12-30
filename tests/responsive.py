@@ -314,6 +314,7 @@ def main():
             if VPF and (vname != VPF[1:] if VPF.startswith("=") else VPF not in vname): continue
             c = b.new_context(**prof, accept_downloads=True)
             c.add_init_script(DENY_JS)
+            c.add_init_script("window.__SQ_NO_SPLASH = true;")  # v1.0.18 splash off (tests/splash.py covers it)
             c.route("**/*", make_handler(scale))
             page = c.new_page()
             page.on("pageerror", lambda e: print("  [pageerror]", e, flush=True))

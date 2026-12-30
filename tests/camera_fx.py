@@ -343,7 +343,7 @@ def main():
         else:
             br = pw.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         def ctx(prof, scale=1.0, preserve=True):
-            c = br.new_context(**prof, service_workers="block"); c.add_init_script(LENS_JS)
+            c = br.new_context(**prof, service_workers="block"); c.add_init_script(LENS_JS); c.add_init_script("window.__SQ_NO_SPLASH = true;")  # v1.0.18 splash off (tests/splash.py covers it)
             if preserve: c.add_init_script("window.__SQ_PV_PRESERVE = true;")  # lets PV_CORR_JS drawImage the WebGL canvas
             if ENGINE == "webkit": c.add_init_script(PUTS_JS)
             c.route("**/*", handler(scale))

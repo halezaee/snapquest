@@ -3,15 +3,38 @@
 //   heroScene(), cameraArt(cls), cameraDeckLabel(shots), developingArt(), icon(name), filterIcon(id), googleIcon(), logo(a,b),
 //   osd() (camera viewfinder overlay, may be ""), osdIcon(name), themeThumb() (mini preview for the host's theme picker), poster{...}
 // App code only ever calls art("name", ...) and never touches theme colours directly.
-// v1.0.13: the theme is chosen by the host PER EVENT (events.theme). Every theme's CSS is loaded up front
-// (index.html, scoped by data-theme) so switching is instant, with no flash of an unstyled page.
+// v1.0.13: the theme is chosen by the host PER EVENT (events.theme), CSS scoped by :root[data-theme].
+// v1.0.18: only the default theme loads at start-up. Another theme's CSS + art module load on demand: loadTheme(id)
+// (awaited before a page in that theme is drawn; host pages that show the theme picker load them all).
+// index.html already starts the remembered theme of the event in the URL.
 import * as pixel from "./themes/pixel.js";
-import * as digicam from "./themes/digicam.js";
 
-const THEMES = { pixel, digicam };
+const THEMES = { pixel };
+const LOAD = { digicam: () => import("./themes/digicam.js") };
 export const DEFAULT_THEME = "pixel";
-export const THEME_IDS = Object.keys(THEMES);
+export const THEME_IDS = ["pixel", "digicam"];
 let current = DEFAULT_THEME;
+const pending = {};
+
+function loadCss(href) {
+  if (window.__sqLoadCss) return window.__sqLoadCss(href);
+  return new Promise((res) => { // fallback (index.html always defines __sqLoadCss)
+    if (document.querySelector(`link[href="${href}"]`)) return res();
+    const l = document.createElement("link"); l.rel = "stylesheet"; l.href = href; l.onload = l.onerror = () => res();
+    document.head.insertBefore(l, document.getElementById("sq-base-css"));
+  });
+}
+// load a theme's CSS + art; resolves (never rejects) once it can be drawn
+export function loadTheme(id) {
+  if (!THEME_IDS.includes(id)) id = DEFAULT_THEME;
+  if (THEMES[id] && id === DEFAULT_THEME) return Promise.resolve(id);
+  return (pending[id] ||= Promise.all([
+    THEMES[id] ? null : LOAD[id]().then((m) => { THEMES[id] = m; }),
+    loadCss(`css/themes/${id}.css`),
+  ]).then(() => id, () => { delete pending[id]; return DEFAULT_THEME; }));
+}
+export const loadAllThemes = () => Promise.all(THEME_IDS.map(loadTheme));
+export async function useTheme(id) { applyTheme(await loadTheme(id)); }
 
 export function applyTheme(id) {
   if (!THEMES[id]) id = DEFAULT_THEME;
@@ -33,4 +56,4 @@ export const themeList = () => THEME_IDS;
 
 // remember each event's theme on this device so its pages open in the right look before the API answers
 export function cachedTheme(code) { try { return localStorage.getItem("sq_theme_" + String(code || "").toUpperCase()) || DEFAULT_THEME; } catch { return DEFAULT_THEME; } }
-export function rememberTheme(code, id) { try { if (code && THEMES[id]) localStorage.setItem("sq_theme_" + String(code).toUpperCase(), id); } catch {} }
+export function rememberTheme(code, id) { try { if (code && THEME_IDS.includes(id)) localStorage.setItem("sq_theme_" + String(code).toUpperCase(), id); } catch {} }

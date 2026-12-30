@@ -1,9 +1,7 @@
 import { t, getLang, setLang, fmtDateTime, fmtTime, fmtDate } from "./i18n.js";
-import { applyTheme, art, artOf, THEME_IDS, DEFAULT_THEME, cachedTheme, rememberTheme } from "./theme.js";
-import { sb, call, currentUser, displayName, toEmail, guestToken, setGuestToken, clearGuestToken } from "./api.js";
-import { Camera, fromFile, isTouch, click } from "./camera.js";
-import { FILTERS, DEFAULT_FILTER, newLeak, loadStampFonts } from "./filters.js";
-import { Preview } from "./preview.js";
+import { applyTheme, useTheme, loadAllThemes, art, artOf, THEME_IDS, DEFAULT_THEME, cachedTheme, rememberTheme } from "./theme.js";
+import { getSb, loadScript, call, currentUser, displayName, toEmail, guestToken, setGuestToken, clearGuestToken } from "./api.js";
+// v1.0.18: the camera modules (camera.js, filters.js, preview.js) load when the camera opens (prefetched while idle on guest pages)
 import { enqueue, pending, flush } from "./queue.js";
 import { PUBLIC_BASE, SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 import * as inst from "./install.js";
@@ -16,8 +14,9 @@ const baseUrl = () => location.origin + location.pathname;
 const guestLink = (code) => (location.hostname.endsWith("github.io") ? PUBLIC_BASE : baseUrl()) + "?e=" + code;
 const todayMYT = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur" }).format(new Date());
 let cleanup = null;
-
-applyTheme("pixel");
+const isTouch = () => matchMedia("(pointer: coarse)").matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent); // same as camera.js
+const idle = (f) => (window.requestIdleCallback ? requestIdleCallback(f, { timeout: 3000 }) : setTimeout(f, 1200));
+const camModules = () => Promise.all([import("./camera.js"), import("./filters.js"), import("./preview.js")]);
 
 // ---------- no page zoom (double-tap / pinch), esp. on the camera ----------
 // iOS Safari ignores user-scalable=no, so block its gesture events and fast double-taps too.
@@ -123,7 +122,8 @@ async function route() {
   // v1.0.13: host app shell = pixel; an event's pages (guest join/camera/roll/recovery, host dashboard) use that event's theme.
   // The theme last seen for the code is applied at once; the API answer then confirms it.
   const evCode = ["e", "ev", "recover"].includes(parts[0]) && parts[1] ? parts[1] : null;
-  applyTheme(evCode ? cachedTheme(evCode) : DEFAULT_THEME);
+  if (parts[0] === "new" || parts[0] === "ev") await loadAllThemes(); // theme picker + the event's own theme (host pages)
+  await useTheme(evCode ? cachedTheme(evCode) : DEFAULT_THEME);
   // v1.0.16: the installed Android app (start_url ./) reopens the last event this device joined/viewed
   if ((parts[0] === "e" || parts[0] === "ev") && /^[A-Za-z0-9]{3,12}$/.test(parts[1] || "")) inst.rememberLast(`#/${parts[0]}/${parts[1].toUpperCase()}`);
   // ?e=CODE stays in the address only on the join page (iOS "Add to Home Screen" saves the current URL)
@@ -177,6 +177,7 @@ async function viewLanding() {
 // ---------- host auth ----------
 async function viewLogin(signup) {
   if (await currentUser()) { location.hash = "#/events"; return; }
+  idle(() => getSb().catch(() => {})); // ready before the user taps Google / Log masuk
   render(shell({ hero: "small", back: "#/", body: `
     <section class="card">
       <h1>${signup ? t("signup") : t("login")}</h1>
@@ -202,7 +203,7 @@ async function viewLogin(signup) {
       const s = await fetch(SUPABASE_URL + "/auth/v1/settings", { headers: { apikey: SUPABASE_ANON_KEY } }).then((r) => r.json());
       if (!s?.external?.google) return showErr("err_google_off");
     } catch {}
-    const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: baseUrl() } });
+    const { error } = await (await getSb()).auth.signInWithOAuth({ provider: "google", options: { redirectTo: baseUrl() } });
     if (error) showErr("err_google_off");
   });
   $("#f-auth").addEventListener("submit", async (e) => {
@@ -214,11 +215,12 @@ async function viewLogin(signup) {
     try {
       if (signup) {
         const dn = ($("#dn")?.value || "").trim() || id.username || id.email.split("@")[0];
+        const sb = await getSb();
         const { data, error } = await sb.auth.signUp({ email: id.email, password: pw, options: { data: { display_name: dn, username: id.username || null } } });
         if (error) return showErr(/already|registered|exists/i.test(error.message) ? "err_exists" : /password/i.test(error.message) ? "err_pw" : "err_generic");
         if (!data.session) { const r = await sb.auth.signInWithPassword({ email: id.email, password: pw }); if (r.error) return showErr("err_generic"); }
       } else {
-        const { error } = await sb.auth.signInWithPassword({ email: id.email, password: pw });
+        const { error } = await (await getSb()).auth.signInWithPassword({ email: id.email, password: pw });
         if (error) return showErr(/rate|many/i.test(error.message) ? "err_rate" : "err_cred");
       }
       location.hash = "#/events";
@@ -237,7 +239,7 @@ async function viewEvents() {
   render(shell({ hero: "small", back: "#/", body: spinner() }));
   let evs = [];
   try { evs = (await call("my_events", {}, { host: true })).events; }
-  catch (e) { if (e.code === "login_required") { await sb.auth.signOut(); location.hash = "#/login"; return; } throw e; }
+  catch (e) { if (e.code === "login_required") { await (await getSb()).auth.signOut(); location.hash = "#/login"; return; } throw e; }
   const groups = { live: [], upcoming: [], ended: [] };
   for (const e of evs) groups[evStatus(e)].push(e);
   groups.upcoming.sort((a, b) => a.ends_at.localeCompare(b.ends_at));
@@ -260,7 +262,7 @@ async function viewEvents() {
       ${evs.length ? sect("live") + sect("upcoming") + sect("ended") : `<div class="empty">${art("cameraArt")}<p>${t("no_events")}</p></div>`}
       <hr class="hr"><button class="linkbtn" id="logout">${t("logout")}</button>
     </section>` }));
-  $("#logout").addEventListener("click", async () => { await sb.auth.signOut(); location.hash = "#/"; });
+  $("#logout").addEventListener("click", async () => { await (await getSb()).auth.signOut(); location.hash = "#/"; });
 }
 
 // ---------- event theme picker (v1.0.13; host: new event form + Settings tab) ----------
@@ -396,7 +398,7 @@ async function viewHost(code, tab) {
         <button class="btn sm" id="png">${t("dl_qr")}</button>
         <button class="btn ghost sm" id="pr">${t("print")}</button>
       </div>`;
-    drawQrCanvas($("#qr"), link, 10);
+    drawQrCanvas($("#qr"), link, 10).catch(() => {});
     $("#cp").onclick = async () => { try { await navigator.clipboard.writeText(link); toast(t("copied")); } catch { selectText($("#lnk")); } };
     $("#png").onclick = () => posterPNG(ev, link);
     $("#pr").onclick = () => window.print();
@@ -525,13 +527,15 @@ async function viewHost(code, tab) {
   }
 
   draw();
+  idle(() => loadScript("vendor/qrcode.js").catch(() => {}));
   const timer = setInterval(async () => { if (tab === "gallery" && !sel && !$(".modal") && !$(".dialog") && document.visibilityState === "visible") { try { await load(); draw(); } catch {} } }, 45000);
   cleanup = () => clearInterval(timer);
 }
 
 function selectText(el) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
 
-function drawQrCanvas(canvas, text, scale) {
+async function drawQrCanvas(canvas, text, scale) {
+  await loadScript("vendor/qrcode.js"); // v1.0.18: loaded when a QR is first drawn
   const qr = window.qrcode(0, "M"); qr.addData(text); qr.make();
   const n = qr.getModuleCount(), m = 2, size = (n + m * 2) * scale;
   canvas.width = size; canvas.height = size;
@@ -557,7 +561,7 @@ async function posterPNG(ev, link) {
   const cw = 680, cx = (W - cw) / 2, cy = 390, ch = cw + 170;
   x.fillStyle = P.ink; roundRect(x, cx, cy + 12, cw, ch, 36); x.fill();
   x.fillStyle = P.card; roundRect(x, cx, cy, cw, ch, 36); x.fill(); x.lineWidth = 8; x.strokeStyle = P.ink; x.stroke();
-  const q = drawQrCanvas(document.createElement("canvas"), link, 16);
+  const q = await drawQrCanvas(document.createElement("canvas"), link, 16);
   x.drawImage(q, cx + 40, cy + 40, cw - 80, cw - 80);
   x.fillStyle = P.ink; x.font = `48px ${P.font}, monospace`; x.fillText(ev.code, W / 2, cy + cw + 30);
   x.font = `800 30px ${P.body}, sans-serif`; x.fillText(link.replace(/^https?:\/\//, ""), W / 2, cy + cw + 100);
@@ -617,10 +621,6 @@ function viewer(list, idx, title, { onDelete = null } = {}) {
   show();
 }
 
-async function loadScript(src) {
-  if ([...document.scripts].some((s) => s.src.endsWith(src))) return;
-  await new Promise((r, j) => { const s = document.createElement("script"); s.src = src; s.onload = r; s.onerror = j; document.head.appendChild(s); });
-}
 async function zipPhotos(list, name) {
   if (!list.length) return;
   await loadScript("vendor/jszip.min.js");
@@ -647,7 +647,8 @@ async function viewGuestEvent(code) {
     if (e.code === "event_not_found") inst.forgetLast(code);
     render(shell({ back: "#/", body: `<div class="card"><div class="err-box">${errMsg(e)}</div><a class="btn ghost" href="#/">OK</a></div>` })); return;
   }
-  applyTheme(ev.theme); rememberTheme(code, ev.theme);
+  await useTheme(ev.theme); rememberTheme(code, ev.theme);
+  idle(() => camModules().catch(() => {})); // the camera opens next
   const blocked = ev.ended ? t("ev_over") : ev.cameras_left <= 0 ? t("no_cams") : "";
   // v1.0.16: install step BEFORE the name (iOS Home Screen apps do not share Safari's storage)
   if (!blocked && await inst.shouldShowInstall(code)) {
@@ -772,11 +773,20 @@ async function viewRecover(code) {
 async function guestState(code) {
   const gt = guestToken(code);
   if (!gt) { location.hash = `#/e/${code}`; return null; }
-  try { return await call("guest_me", { gt }); }
+  try { const r = await call("guest_me", { gt }); saveGuest(code, gt, r); return r; }
   catch (e) {
-    if (e.code === "guest_session_invalid") { clearGuestToken(code); location.hash = `#/e/${code}`; return null; }
+    if (e.code === "guest_session_invalid") { clearGuestToken(code); forgetGuest(code); location.hash = `#/e/${code}`; return null; }
     throw e;
   }
+}
+// v1.0.18: last known camera state per event (event + guest, no photos) so a returning guest's camera draws at once;
+// the shutter stays off until the server confirms it (see viewCamera)
+const gmKey = (code) => "sq_gm_" + code;
+function saveGuest(code, gt, r) { try { if (r?.event && r?.guest) localStorage.setItem(gmKey(code), JSON.stringify({ gt, event: r.event, guest: r.guest })); } catch {} }
+function forgetGuest(code) { try { localStorage.removeItem(gmKey(code)); } catch {} }
+function cachedGuest(code) {
+  try { const v = JSON.parse(localStorage.getItem(gmKey(code)) || "null"); return v && v.event && v.guest && v.gt === guestToken(code) ? { event: v.event, guest: v.guest, photos: [] } : null; }
+  catch { return null; }
 }
 const fmtRc = (rc) => String(rc || "").replace(/^(.{4})(.{4})$/, "$1-$2");
 
@@ -784,8 +794,15 @@ const fmtRc = (rc) => String(rc || "").replace(/^(.{4})(.{4})$/, "$1-$2");
 async function viewCamera(code) {
   code = String(code || "").toUpperCase();
   app.innerHTML = `<div class="cam"><div class="spinner"></div></div>`;
-  const st = await guestState(code); if (!st) return;
-  applyTheme(st.event.theme); rememberTheme(code, st.event.theme);
+  const mods = camModules();
+  // v1.0.18: draw from the cached state while guest_me is on its way (it was started by index.html); reconcile below
+  let st = cachedGuest(code), fresh = null;
+  if (st) fresh = guestState(code).then((r) => r, (err) => ({ err }));
+  else { st = await guestState(code); if (!st) return; }
+  const [{ Camera, fromFile, click }, { FILTERS, DEFAULT_FILTER, newLeak, loadStampFonts }, { Preview }] = await mods;
+  if (!location.hash.toUpperCase().startsWith(`#/E/${code}/CAM`)) return; // navigated away meanwhile
+  await useTheme(st.event.theme); rememberTheme(code, st.event.theme);
+  let confirmed = !fresh; // shutter off until the server state is in
   let serverLeft = st.guest.shots_left;
   const unreserved = async () => (await pending(code)).filter((i) => !i.photo_id).length;
   let left = serverLeft - (await unreserved());
@@ -822,7 +839,7 @@ async function viewCamera(code) {
   const cam = new Camera($("#vid"));
   const shoot = $("#shoot"), vmsg = $("#vmsg");
   let mode = "live", busy = false, alive = true;
-  const setCount = () => { $("#cnt").textContent = String(Math.max(0, left)).padStart(2, "0"); osdSet("#osd-n", String(Math.max(0, left))); shoot.disabled = left <= 0 || st.event.ended; };
+  const setCount = () => { $("#cnt").textContent = String(Math.max(0, left)).padStart(2, "0"); osdSet("#osd-n", String(Math.max(0, left))); shoot.disabled = left <= 0 || st.event.ended || !confirmed; };
   const showMsg = (html) => { vmsg.hidden = false; vmsg.innerHTML = html; $("#fbar").hidden = true; };
   // on-screen display drawn by some themes (digicam LCD: battery, shots left, filter, zoom); absent in others
   const osd = $(".vf-osd");
@@ -878,6 +895,21 @@ async function viewCamera(code) {
     updQ();
   }).then(() => updQ());
 
+  if (fresh) fresh.then(async (r) => {
+    if (!alive) return;
+    if (!r) return; // session gone: guestState went back to the join page
+    if (r.err) {
+      if (r.err.code === "network") { confirmed = true; setCount(); return; } // offline: keep the cached camera (shots queue offline)
+      forgetGuest(code); return route(); // any other answer: open again without the cache (shows the usual error page)
+    }
+    const a = st.event, b = r.event;
+    if (b.theme !== a.theme || b.name !== a.name || b.event_date !== a.event_date || !!b.ended !== !!a.ended || r.guest.name !== st.guest.name) return route();
+    serverLeft = r.guest.shots_left; const was = left; left = serverLeft - (await unreserved()); confirmed = true;
+    if (!alive) return;
+    if (left <= 0 && was > 0 && !a.ended) showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`);
+    else if (was <= 0 && left > 0 && mode === "live" && !a.ended) { vmsg.hidden = true; $("#fbar").hidden = false; }
+    setCount();
+  });
   if (st.event.ended) { showMsg(`<p>${t("ev_closed_cam")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`); setCount(); return; }
   if (left <= 0) { showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`); }
   setCount();
@@ -913,7 +945,7 @@ async function viewCamera(code) {
     if (left <= 0) setTimeout(() => showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`), 600);
   }
   shoot.onclick = async () => {
-    if (busy || left <= 0) return;
+    if (busy || left <= 0 || !confirmed) return;
     if (mode === "native") { $("#native").click(); return; }
     if (mode !== "live" || zbusy) return;
     busy = true; shoot.disabled = true;
@@ -931,7 +963,7 @@ async function viewCamera(code) {
   };
   $("#native").addEventListener("change", async (e) => {
     const f = e.target.files?.[0]; e.target.value = "";
-    if (!f || left <= 0) return;
+    if (!f || left <= 0 || !confirmed) return;
     try { click(); await took(await fromFile(f, filterId, leak, stamp)); nextLeak(); } catch (err) { toast(errMsg(err.message), true, 4000); }
   });
 
@@ -968,7 +1000,7 @@ async function viewRoll(code) {
   code = String(code || "").toUpperCase();
   render(shell({ hero: "small", body: spinner() }));
   const st = await guestState(code); if (!st) return;
-  applyTheme(st.event.theme); rememberTheme(code, st.event.theme);
+  await useTheme(st.event.theme); rememberTheme(code, st.event.theme);
   const q = await pending(code);
   const ev = st.event;
   const done = st.photos.filter((p) => p.status === "done");
@@ -1007,7 +1039,7 @@ async function boot() {
   if (u.searchParams.has("code") || u.searchParams.has("error")) {
     // returning from Google OAuth (PKCE): supabase-js exchanges ?code= itself during init
     let ok = false;
-    if (!u.searchParams.has("error")) { try { const { data } = await sb.auth.getSession(); ok = !!data?.session; } catch {} }
+    if (!u.searchParams.has("error")) { try { const { data } = await (await getSb()).auth.getSession(); ok = !!data?.session; } catch {} }
     if (!ok) sessionStorage.setItem("sq_oauth_err", "1");
     history.replaceState(null, "", u.pathname + (ok ? "#/events" : "#/login"));
   } else if (e) {
@@ -1023,7 +1055,13 @@ async function boot() {
   }
   window.addEventListener("hashchange", route);
   inst.onInstallChange((w) => { if (w === "prompt" && (!location.hash || location.hash === "#/")) route(); }); // landing shows the Install chip
+  // v1.0.18: stylesheets load without blocking the first paint (index.html); draw the first screen once they are in (splash covers)
+  if (window.__sqCss) await window.__sqCss;
   route();
-  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  // v1.0.18: register (and let it precache) only after the first screen, so it does not compete with start-up downloads
+  if ("serviceWorker" in navigator && location.protocol === "https:") {
+    const reg = () => setTimeout(() => navigator.serviceWorker.register("sw.js").catch(() => {}), 2500);
+    if (document.readyState === "complete") reg(); else window.addEventListener("load", reg, { once: true });
+  }
 }
 boot();

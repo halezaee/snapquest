@@ -39,6 +39,7 @@ STANDALONE_JS = """(() => { const mm = window.matchMedia.bind(window);
 def context(b, prof, init="", standalone=False, scale=1.0):
     c = b.new_context(**prof, permissions=["clipboard-read", "clipboard-write"] if prof.get("user_agent", "").find("Android") < 0 else [])
     c.add_init_script(R.DENY_JS)
+    c.add_init_script("window.__SQ_NO_SPLASH = true;")  # v1.0.18 splash off (tests/splash.py covers it)
     if init: c.add_init_script(init)
     c.route("**/*", handler(scale))
     p = c.new_page(); p.on("pageerror", lambda e: print("  [pageerror]", e, flush=True))
