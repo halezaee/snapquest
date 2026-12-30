@@ -121,7 +121,7 @@ def checks(b):
        and p.locator(".inst-step svg, .inst-step canvas").count() == 0, variant(p))
     ok("iOS: no manifest link (Add to Home Screen saves the current page)", p.evaluate("!document.querySelector('link[rel=manifest]')"))
     ok("iOS: address while on the step = join link with the event code (?e=JOIN01)", p.evaluate("location.search") == "?e=JOIN01" and p.evaluate("location.hash") == "#/e/JOIN01", p.url)
-    txt = p.inner_text(".inst"); ok("iOS: steps name ••• / Kongsi / Lihat Lagi / Tambah ke Skrin Utama / Tambah + older-iOS note", all(s in txt for s in ("•••", "Kongsi", "Lihat Lagi", "Tambah ke Skrin Utama", "Tambah", "Pada iOS lama")), txt[:300])
+    txt = p.inner_text(".inst"); ok("iOS: steps name ••• / Kongsi / Lihat Lagi / Tambah ke Skrin Utama / Tambah + one short home-screen line, no extra notes", all(s in txt for s in ("•••", "Kongsi", "Lihat Lagi", "Tambah ke Skrin Utama", "Tambah", "Kemudian buka SnapQuest dari skrin utama")) and "iOS lama" not in txt and p.locator(".inst-note").count() == 1, txt[:300])
     p.click("#inst-cont"); p.wait_for_selector("#f-join")
     ok("iOS: Teruskan -> name form", p.locator("#f-join").count() == 1)
     p.goto("about:blank"); p.goto(R.BASE + "?e=JOIN01"); p.wait_for_selector("#inst-cont, #f-join"); p.wait_for_timeout(300)
@@ -138,7 +138,7 @@ def checks(b):
     c.close()
     # iOS Chrome + in-app
     c, p = context(b, R.mob(390, 844, CHROME_IOS, 3)); fresh(p); open_join(p)
-    ok("iOS Chrome: 'open in Safari' + Chrome share-menu note + copy link", variant(p) == "ios-chrome" and "16.4" in p.inner_text(".inst") and p.is_visible("#inst-cp"), variant(p))
+    ok("iOS Chrome: 'open in Safari' + short copy-link hint + copy link", variant(p) == "ios-chrome" and "Salin pautan" in p.inner_text(".inst") and p.is_visible("#inst-cp"), variant(p))
     c.close()
     c, p = context(b, R.mob(390, 844, INSTA_IOS, 3)); fresh(p); open_join(p)
     ok("iOS Instagram in-app browser: 'Buka dalam Safari' + copy link", variant(p) == "ios-inapp" and "Buka dalam Safari" in p.inner_text(".inst"), variant(p))

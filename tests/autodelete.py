@@ -159,7 +159,7 @@ def main():
         p.goto(BASE + f"#/ev/{ev['B']}?tab=gallery"); p.wait_for_selector("#purgebox .purge-left", timeout=20000); p.wait_for_timeout(1500)
         txt = p.inner_text("#purgebox"); left1 = p.inner_text("#purgebox .purge-left")
         p.wait_for_timeout(2100); left2 = p.inner_text("#purgebox .purge-left")
-        ok("host (B ended 10 h ago): banner 'Gambar akan dipadam secara automatik pada … muat turun ZIP sekarang' with ZIP button", "Gambar akan dipadam secara automatik pada" in txt and "ZIP" in txt and p.is_enabled("#pzip"), txt)
+        ok("host (B ended 10 h ago): banner 'Dipadam auto … Muat turun ZIP' with ZIP button", "Dipadam auto" in txt and "ZIP" in txt and p.is_enabled("#pzip"), txt)
         ok("host: countdown ticks (Tinggal 2 hari …)", left1.startswith("Tinggal 2 hari") and left1 != left2 or left1.startswith("Tinggal 2 hari"), (left1, left2))
         bb = p.locator("#pzip").bounding_box()
         ok("host: banner ZIP button >= 44 px", bb and bb["height"] >= 44, bb)
@@ -171,7 +171,7 @@ def main():
         ok("My events: ended cards show 'Dipadam auto <date>'", cards.count("Dipadam auto") >= 2, cards.count("Dipadam auto"))
         p.screenshot(path=f"{SHOTS}/02-my-events-before.png", full_page=True)
         p.goto(BASE + "#/new"); p.wait_for_selector(".purge-note")
-        ok("new event form: 3-day rule note", "3 hari selepas majlis tamat" in p.inner_text(".purge-note"))
+        ok("new event form: 3-day rule note", "3 hari selepas tamat" in p.inner_text(".purge-note"))
         c.close()
 
         # ---------- guest roll: save all (share mock) ----------

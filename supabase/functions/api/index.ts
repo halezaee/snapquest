@@ -36,6 +36,9 @@ async function sha(s: string) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return Array.from(new Uint8Array(d), (x) => x.toString(16).padStart(2, "0")).join("");
 }
+const GUEST_NAME_MAX = 20; // v1.0.24 (Hale): guest names max 20 characters
+const EVENT_NAME_MAX = 60; // v1.0.24 (Hale): event names max 60 characters (older longer names are kept)
+const uLen = (s: string) => Array.from(s).length; // Unicode characters, not bytes / UTF-16 units
 const clean = (s: unknown, max: number) =>
   String(s ?? "").replace(/[\u0000-\u001f\u007f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, max);
 // event-name stamp colours (v1.0.11): "#rrggbb" only, stored lower-case; null in the DB = the defaults below
@@ -172,8 +175,9 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
 
   async join(b, _req, ip) {
     await rateLimit(`join:${ip}`, 40, 600);
-    const name = clean(b.name, 40);
+    const name = clean(b.name, 200);
     if (!name) fail(400, "name_required");
+    if (uLen(name) > GUEST_NAME_MAX) fail(400, "name_too_long"); // v1.0.24: Unicode characters, not bytes; older names stay
     const code = normCode(b.code);
     return await sql.begin(async (tx: any) => {
       const [e] = await tx`select * from eventcam.events where code = ${code} for update`;
@@ -305,8 +309,9 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
   async create_event(b, req) {
     const u = await hostUser(req);
     await rateLimit(`create:${u.id}`, 30, 3600);
-    const name = clean(b.name, 80);
+    const name = clean(b.name, 400);
     if (!name) fail(400, "name_required");
+    if (uLen(name) > EVENT_NAME_MAX) fail(400, "name_too_long");
     const date = String(b.event_date ?? "");
     const end = String(b.end_time ?? "");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(end)) fail(400, "bad_date");
@@ -359,6 +364,8 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     const e = await ownedEvent(u.id, b.code);
     // stamp colours: validated before anything changes; apply to new shots only (guests read them when the camera opens)
     const sBg = stampColor(b.stamp_bg), sFg = stampColor(b.stamp_fg), th = themeVal(b.theme);
+    const newName = b.name ? clean(b.name, 400) : ""; // v1.0.24: checked before anything changes
+    if (newName && uLen(newName) > EVENT_NAME_MAX) fail(400, "name_too_long");
     // v1.0.20: once the photos are auto-deleted the event cannot run again
     if (e.photos_purged_at && (b.reopen || b.extend_minutes || b.add_cameras)) fail(409, "event_purged");
     if (b.close) {
@@ -379,10 +386,7 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     if (sFg) await sql`update eventcam.events set stamp_fg = ${sFg} where id = ${e.id}`;
     if (th) await sql`update eventcam.events set theme = ${th} where id = ${e.id}`;
     if (typeof b.shared_album === "boolean") await sql`update eventcam.events set shared_album = ${b.shared_album} where id = ${e.id}`;
-    if (b.name) {
-      const n = clean(b.name, 80);
-      if (n) await sql`update eventcam.events set name = ${n} where id = ${e.id}`;
-    }
+    if (newName) await sql`update eventcam.events set name = ${newName} where id = ${e.id}`;
     const [e2] = await sql`select * from eventcam.events where id = ${e.id}`;
     const [{ used }] = await sql`select count(*)::int used from eventcam.guests where event_id = ${e.id}`;
     return { event: publicEvent(e2, used) };

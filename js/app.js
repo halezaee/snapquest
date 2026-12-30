@@ -44,12 +44,21 @@ function toast(msg, err = false, ms = 2600) {
   const d = document.createElement("div"); d.className = "toast" + (err ? " err" : ""); d.textContent = msg; d.setAttribute("role", "status");
   document.body.appendChild(d); setTimeout(() => d.remove(), ms);
 }
+const GUEST_NAME_MAX = 20, EVENT_NAME_MAX = 60; // v1.0.24 (Hale): same limits as the edge function
+// v1.0.24: name input with a live "n/max" counter; tidyName() trims and collapses spaces before sending
+const nameField = (id, max, ph, val = "") => `<div class="name-wrap"><input class="input" id="${id}" required maxlength="${max}" autocomplete="${id === "gn" ? "name" : "off"}" placeholder="${esc(ph)}" value="${esc(val)}" aria-describedby="${id}-cnt">
+  <span class="name-cnt" id="${id}-cnt" aria-live="polite">0/${max}</span></div>`;
+function bindCounter(id, max) {
+  const i = $("#" + id), c = $("#" + id + "-cnt"); if (!i || !c) return () => {};
+  const f = () => { c.textContent = `${i.value.length}/${max}`; }; i.addEventListener("input", f); f(); return f;
+}
+const tidyName = (v) => String(v || "").replace(/\s+/g, " ").trim();
 function errMsg(e) {
   const c = e?.code || e?.message || e;
   const map = {
     rate_limited: "err_rate", login_required: "err_login", no_cameras_left: "no_cams", event_ended: "ev_over",
     event_not_found: "ev_not_found", recovery_not_found: "recover_bad", end_in_past: "err_end_past", bad_date: "err_bad_date", bad_color: "err_bad_color",
-    not_fresh: "not_fresh", no_shots_left: "film_done", bad_theme: "err_bad_theme", event_purged: "err_event_purged", album_off: "err_album_off",
+    name_too_long: "err_name_long", not_fresh: "not_fresh", no_shots_left: "film_done", bad_theme: "err_bad_theme", event_purged: "err_event_purged", album_off: "err_album_off",
   };
   return t(map[c] || "err_generic");
 }
@@ -169,7 +178,6 @@ async function route() {
 // ---------- landing ----------
 async function viewLanding() {
   const u = await currentUser();
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone;
   render(shell({ body: `
     <section class="card">
       <h1>${t("guest_title")}</h1>
@@ -187,7 +195,7 @@ async function viewLanding() {
       <p class="muted">${t("host_sub")}</p>
       <a class="btn ${u ? "" : "ghost"}" href="${u ? "#/events" : "#/login"}">${u ? t("my_events_btn") : t("host_btn")}</a>
     </section>
-    <p class="small center tagline">${esc(t("tagline"))}${ios ? "<br>" + t("ios_install") : ""}</p>` }));
+    <p class="small center tagline">${esc(t("tagline"))}</p>` }));
   $("#f-code").addEventListener("submit", (e) => {
     e.preventDefault();
     const c = $("#code").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -294,7 +302,7 @@ function themePickerHTML(id, cur) {
   return `<div class="theme-pick" id="${id}" role="radiogroup" aria-labelledby="${id}-l">
     ${THEME_IDS.map((k) => `<button type="button" class="tp-card" role="radio" data-tid="${k}" aria-checked="${k === cur}" tabindex="${k === cur ? 0 : -1}">
       <span class="tp-prev" aria-hidden="true">${artOf(k, "themeThumb")}</span>
-      <span class="tp-txt"><b>${t("theme_" + k)}</b><small>${t("theme_" + k + "_s")}</small></span>
+      <span class="tp-txt"><b>${t("theme_" + k)}</b></span>
       <span class="tp-ck" aria-hidden="true"></span></button>`).join("")}
   </div>`;
 }
@@ -324,7 +332,7 @@ async function viewCreate() {
       <h1>${t("create_title")}</h1>
       <form id="f-new">
         <label class="lbl" for="n">${t("ev_name")}</label>
-        <input class="input" id="n" required maxlength="80" placeholder="${t("ev_name_ph")}">
+        ${nameField("n", EVENT_NAME_MAX, t("ev_name_ph"))}
         <div class="grid2">
           <div><label class="lbl" for="d">${t("ev_date")}</label><input class="input" id="d" type="date" required value="${todayMYT()}" min="${todayMYT()}"></div>
           <div><label class="lbl" for="et">${t("ev_end")}</label><input class="input" id="et" type="time" required value="23:00"></div>
@@ -341,13 +349,12 @@ async function viewCreate() {
           <button type="button" class="btn ghost sm" data-step="1" data-for="shots">+</button></div>
         <label class="lbl">${t("reveal")}</label>
         <div class="seg">
-          <label><input type="radio" name="rv" value="after" checked><span>${t("reveal_after")}<small>${t("reveal_after_s")}</small></span></label>
-          <label><input type="radio" name="rv" value="instant"><span>${t("reveal_instant")}<small>${t("reveal_instant_s")}</small></span></label>
+          <label><input type="radio" name="rv" value="after" checked><span>${t("reveal_after")}</span></label>
+          <label><input type="radio" name="rv" value="instant"><span>${t("reveal_instant")}</span></label>
         </div>
         <label class="lbl" id="tp-new-l">${t("theme_title")}</label>
-        <p class="hint" style="margin-top:0">${t("theme_sub")}</p>
         ${themePickerHTML("tp-new", DEFAULT_THEME)}
-        <label class="check album-check"><input type="checkbox" id="sa" checked> <span><b>${t("shared_album_lbl")}</b><small>${t("shared_album_s")}</small></span></label>
+        <label class="check album-check"><input type="checkbox" id="sa" checked> <span><b>${t("shared_album_lbl")}</b></span></label>
         <p class="purge-note">${t("purge_rule")}</p>
         <div id="c-err"></div>
         <div style="height:18px"></div>
@@ -358,12 +365,13 @@ async function viewCreate() {
     const i = $("#" + b.dataset.for); const v = Math.min(+i.max, Math.max(+i.min, (+i.value || 0) + +b.dataset.step)); i.value = v;
   }));
   const tpick = themePicker($("#tp-new"), DEFAULT_THEME);
+  const countN = bindCounter("n", EVENT_NAME_MAX);
   $("#f-new").addEventListener("submit", async (e) => {
     e.preventDefault();
     const go = $("#c-go"); go.disabled = true; go.textContent = t("creating");
     try {
       const r = await call("create_event", {
-        name: $("#n").value, event_date: $("#d").value, end_time: $("#et").value, end_next_day: $("#nd").checked,
+        name: (($("#n").value = tidyName($("#n").value)), countN(), $("#n").value), event_date: $("#d").value, end_time: $("#et").value, end_next_day: $("#nd").checked,
         cameras: +$("#cams").value, shots: +$("#shots").value, reveal: $("input[name=rv]:checked").value, theme: tpick.get(),
         shared_album: $("#sa").checked,
       }, { host: true });
@@ -537,12 +545,14 @@ async function viewHost(code, tab) {
       <label class="lbl" for="addn">${t("add_cams")}</label>
       <div class="row addrow"><input class="input grow" id="addn" type="number" inputmode="numeric" min="1" max="200" value="10"><button class="btn sm" id="addc">${t("add")}</button></div>`}
       <hr class="hr">
+      <label class="lbl" for="rn">${t("ev_name")}</label>
+      <div class="row addrow"><div class="grow">${nameField("rn", EVENT_NAME_MAX, t("ev_name_ph"), ev.name)}</div><button class="btn sm" id="rn-save" disabled>${t("shared_album_save")}</button></div>
+      <hr class="hr">
       <h3 id="tp-set-l">${t("theme_title")}</h3>
-      <p class="hint" style="margin-top:0">${t("theme_sub")}</p>
       ${themePickerHTML("tp-set", ev.theme)}
       <button class="btn sm" id="tp-save" disabled>${t("theme_save")}</button>
       <hr class="hr">
-      <label class="check album-check"><input type="checkbox" id="sa-set" ${ev.shared_album ? "checked" : ""}> <span><b>${t("shared_album_lbl")}</b><small>${t("shared_album_s")}</small></span></label>
+      <label class="check album-check"><input type="checkbox" id="sa-set" ${ev.shared_album ? "checked" : ""}> <span><b>${t("shared_album_lbl")}</b></span></label>
       <hr class="hr">
       <button class="btn danger" id="del">${t("delete_ev")}</button>`;
     const upd = async (body) => {
@@ -556,6 +566,9 @@ async function viewHost(code, tab) {
     const savedTheme = THEME_IDS.includes(ev.theme) ? ev.theme : DEFAULT_THEME;
     const tpick = themePicker($("#tp-set"), savedTheme, (k) => { $("#tp-save").disabled = k === savedTheme; });
     $("#tp-save").onclick = () => upd({ theme: tpick.get() });
+    const countR = bindCounter("rn", EVENT_NAME_MAX); // v1.0.24: rename, max 60
+    $("#rn").oninput = () => { countR(); const v = tidyName($("#rn").value); $("#rn-save").disabled = !v || v === ev.name; };
+    $("#rn-save").onclick = () => { const v = tidyName($("#rn").value); if (v) upd({ name: v }); };
     $("#sa-set").onchange = (e) => upd({ shared_album: e.target.checked }); // v1.0.21+: master switch, applies at once
     $("#del").onclick = async () => {
       const v = await confirmDialog(t("delete_confirm", { code: ev.code }), { input: "", danger: true });
@@ -712,16 +725,20 @@ async function viewGuestEvent(code) {
       ${blocked ? `<div class="err-box">${blocked}</div>` : `
       <form id="f-join">
         <label class="lbl" for="gn">${t("your_name")}</label>
-        <input class="input" id="gn" required maxlength="40" autocomplete="name" placeholder="${t("your_name_ph")}">
+        ${nameField("gn", GUEST_NAME_MAX, t("your_name_ph"))}
         <div id="j-err"></div><div style="height:16px"></div>
         <button class="btn" id="j-go">${t("get_camera")}</button>
       </form>`}
       <p class="center" style="margin:12px 0 0"><a class="linkbtn small" href="#/recover/${code}">${t("have_recovery")}</a></p>
     </section>` }));
+  const gn = $("#gn"), count = bindCounter("gn", GUEST_NAME_MAX); // v1.0.24: live counter
   $("#f-join")?.addEventListener("submit", async (e) => {
-    e.preventDefault(); const b = $("#j-go"); b.disabled = true;
+    e.preventDefault(); const b = $("#j-go");
+    const nm = tidyName(gn.value); gn.value = nm; count();
+    if (!nm) { gn.focus(); return; }
+    b.disabled = true;
     try {
-      const r = await call("join", { code, name: $("#gn").value });
+      const r = await call("join", { code, name: nm });
       setGuestToken(code, r.gt); localStorage.setItem("sq_rc_" + code, r.recovery_code);
       location.hash = ev.shared_album ? `#/e/${code}/share` : `#/e/${code}/cam`; // v1.0.21+: pick photo sharing once, after the name
     } catch (err) { $("#j-err").innerHTML = `<div class="err-box">${errMsg(err)}</div>`; b.disabled = false; }
@@ -752,20 +769,17 @@ function viewInstall(code, ev) {
           return `<li class="inst-step inst-step-shot"><div class="inst-txt"><span class="inst-n" aria-hidden="true">${n}</span><p>${t("inst_ios_s" + n)}</p></div>
           ${s ? `<img class="inst-shot" src="img/install/${s[0]}.webp" width="640" height="${s[1]}" alt="${esc(t("inst_ios_alt" + n))}" decoding="async">` : ""}</li>`; }).join("")}
         </ol>
-        <p class="inst-note inst-old">${t("inst_ios_old")}</p>
         <p class="inst-note">${t("inst_ios_after")}</p>`;
     } else {
       mid = `<div class="inst-hero">${art("installArt", "safari")}</div>
         <h2 class="inst-h2">${t("inst_ios_open")}</h2>
         <p class="inst-hint">${t(p === "ios-chrome" ? "inst_ios_chrome" : "inst_ios_inapp")}</p>
-        ${linkRow}
-        <p class="inst-note">${t("inst_ios_after")}</p>`;
+        ${linkRow}`;
     }
     render(shell({ hero: "small", body: `
       <section class="card inst" data-inst="${p}">
         <p class="muted inst-ev">${t("welcome")} <b>${esc(ev.name)}</b></p>
         <h1 class="inst-title">${t("inst_title")}</h1>
-        <p class="muted inst-sub">${t("inst_sub")}</p>
         ${mid}
         <button class="btn ghost inst-cont" id="inst-cont" type="button">${t("inst_continue")}</button>
         <label class="check inst-never"><input type="checkbox" id="inst-never"> <span>${t("inst_never")}</span></label>
@@ -841,8 +855,8 @@ const fmtRc = (rc) => String(rc || "").replace(/^(.{4})(.{4})$/, "$1-$2");
 const needsShareChoice = (st) => !!st?.event?.shared_album && !st.event.ended && !st.event.purged && st.guest?.share_chosen === false;
 function shareSegHTML(name, cur) {
   return `<div class="seg col share-seg" role="radiogroup" aria-label="${t("share_q")}">
-    <label><input type="radio" name="${name}" value="host" ${cur !== "event" ? "checked" : ""}><span>${t("share_host")}<small>${t("share_host_s")}</small></span></label>
-    <label><input type="radio" name="${name}" value="event" ${cur === "event" ? "checked" : ""}><span>${t("share_event")}<small>${t("share_event_s")}</small></span></label>
+    <label><input type="radio" name="${name}" value="host" ${cur !== "event" ? "checked" : ""}><span>${t("share_host")}</span></label>
+    <label><input type="radio" name="${name}" value="event" ${cur === "event" ? "checked" : ""}><span>${t("share_event")}</span></label>
   </div>`;
 }
 async function setShareMode(code, mode, st) {

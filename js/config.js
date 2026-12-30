@@ -4,4 +4,4 @@ export const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiO
 export const API_URL = SUPABASE_URL + "/functions/v1/api";
 export const PUBLIC_BASE = "https://halezaee.github.io/event-camera/";
 export const USERNAME_DOMAIN = "users.snapquest.app"; // username logins become <name>@this (never emailed)
-export const APP_VERSION = "1.0.23";
+export const APP_VERSION = "1.0.24";

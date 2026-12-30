@@ -4,7 +4,7 @@
 // the next start runs the new version. Files outside the shell: network first, cache as fallback.
 // v1.0.19: the Wedding theme's CSS + art module are precached (small); its fonts (~65 KB) are NOT precached for everyone:
 // LAZY files are cache-first once a wedding event has fetched them (then they work offline).
-const V = "sq-v1.0.23"; // v1.0.21: Vivid v2 look (filters.js + preview.js soft passes). v1.0.20: photo auto-delete banners + guest "save all photos"
+const V = "sq-v1.0.24"; // v1.0.24: simpler on-screen text. v1.0.21: Vivid v2 look (filters.js + preview.js soft passes). v1.0.20: photo auto-delete banners + guest "save all photos"
 const SHELL = ["./", "index.html", "manifest.webmanifest", "css/base.css", "css/themes/pixel.css", "css/themes/digicam.css", "css/themes/wedding.css",
   "js/app.js", "js/api.js", "js/camera.js", "js/config.js", "js/filters.js", "js/preview.js", "js/i18n.js", "js/queue.js", "js/theme.js", "js/install.js", "js/themes/pixel.js", "js/themes/digicam.js", "js/themes/wedding.js",
   "vendor/supabase.js", "vendor/qrcode.js", "fonts/pixel.woff2", "fonts/nunito-700.woff2", "fonts/nunito-800.woff2", "fonts/nunito-900.woff2", "fonts/dseg14.woff2", "fonts/sharetechmono.woff2", "fonts/exo2.woff2",

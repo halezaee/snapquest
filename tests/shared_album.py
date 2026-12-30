@@ -148,10 +148,10 @@ def main():
         c, p = ctx(br, PHONE, {"sq_g_" + code["E1"]: gt["Ana"], "sq_install_skip": "1", "sq_lang": "ms"}, share=True)
         p.goto(BASE + f"#/e/{code['E1']}/roll"); p.wait_for_selector(".share-set", timeout=20000); p.wait_for_timeout(500)
         ok("UI roll: tabs 'Gulungan saya' / 'Album bersama' + 'Perkongsian gambar' card (Kongsi checked)", p.locator("[data-rtab]").count() == 2 and p.is_checked("input[name=rsm][value=event]") and "Album bersama" in p.inner_text("#who-sees"))
-        p.click("input[name=rsm][value=host] + span"); p.wait_for_function("/tuan rumah sahaja/.test(document.querySelector('#share-st').textContent)", timeout=20000)
+        p.click("input[name=rsm][value=host] + span"); p.wait_for_function("/Host sahaja/.test(document.querySelector('#share-st').textContent)", timeout=20000)
         ok("UI roll: switching to Host sahaja saves at once (DB) + message", sql(f"select share_mode from eventcam.guests where event_id = '{ids['E1']}' and name = 'Ana'")[0]["share_mode"] == "host")
         s, a6 = album(gt["Budi"]); ok("UI roll: Ana gone from others' album immediately", names_in(a6) == ["Citra"], names_in(a6))
-        p.click("input[name=rsm][value=event] + span"); p.wait_for_function("/Album bersama/.test(document.querySelector('#share-st').textContent)", timeout=20000)
+        p.click("input[name=rsm][value=event] + span"); p.wait_for_function("/Dikongsi/.test(document.querySelector('#share-st').textContent)", timeout=20000)
         p.locator(".share-set").scroll_into_view_if_needed(); p.screenshot(path=f"{SHOTS}/02-roll-sharing-pixel.png")
         p.click("[data-rtab=album]"); p.wait_for_selector(".album-sec img", timeout=20000); p.wait_for_timeout(800)
         secs = p.locator(".album-sec .guest-h b").all_inner_texts()
@@ -184,7 +184,7 @@ def main():
         # before reveal
         c, p = ctx(br, PHONE, {"sq_g_" + code["E2"]: gt["Xavi"], "sq_install_skip": "1", "sq_lang": "ms"})
         p.goto(BASE + f"#/e/{code['E2']}/roll?tab=album"); p.wait_for_selector(".album .ok-box", timeout=20000); p.wait_for_timeout(300)
-        ok("UI album before reveal: 'Album bersama dibuka pada …', no photos", "Album bersama dibuka pada" in p.inner_text(".album") and not p.locator(".album-sec").count())
+        ok("UI album before reveal: 'Dibuka pada …', no photos", "Dibuka pada" in p.inner_text(".album") and not p.locator(".album-sec").count())
         p.screenshot(path=f"{SHOTS}/06-album-before-reveal-digicam.png", full_page=True); c.close()
 
         # ---------- UI host ----------
