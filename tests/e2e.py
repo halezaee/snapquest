@@ -2,7 +2,7 @@
 Run phases in order:  python3 e2e.py <phase> [base_url]
 State is kept in /tmp/sq_state.json and per-actor storage states in /tmp/sq_*.json.
 """
-import json, os, sys, time, urllib.request, urllib.error
+import json, os, sys, time, urllib.request, urllib.error, urllib.parse
 from playwright.sync_api import sync_playwright, expect
 
 PHASE = sys.argv[1]
@@ -93,6 +93,44 @@ def wait_uploaded(page, code, timeout=40):
         if n == 0: return True
         page.wait_for_timeout(1000)
     return False
+
+GOOGLE_CLIENT_ID = "67040836234-9u557tjfb8hgr954ck6t71neof3l1g07.apps.googleusercontent.com"
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k): return None
+
+def google_redirect(page, come_back=False):
+    """Click the Google button; check where Supabase's /authorize sends the browser (without following it).
+    come_back=True then simulates Google returning to the app with ?code= and mocks the code swap."""
+    out = {}
+    def authorize(route):
+        url = route.request.url
+        q0 = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query)); out["redirect_to"] = q0.get("redirect_to", "")
+        try: r = urllib.request.build_opener(_NoRedirect).open(url, timeout=30); loc = r.headers.get("Location")
+        except urllib.error.HTTPError as e: loc = e.headers.get("Location")
+        u = urllib.parse.urlparse(loc or ""); q = dict(urllib.parse.parse_qsl(u.query))
+        out.update(host=u.hostname, client_id=q.get("client_id"), redirect_uri=q.get("redirect_uri"))
+        if come_back: route.fulfill(status=302, headers={"location": out["redirect_to"] + "?code=fake-google-code"})
+        else: route.abort()
+    def token(route):
+        out["token_body"] = json.loads(route.request.post_data or "{}")
+        now = int(time.time())
+        user = {"id": "00000000-0000-4000-8000-00000000g00g".replace("g", "a"), "aud": "authenticated", "role": "authenticated", "email": "hale.test@gmail.com",
+                "app_metadata": {"provider": "google", "providers": ["google"]},
+                "user_metadata": {"full_name": "Hale Irwin", "name": "Hale Irwin", "email": "hale.test@gmail.com", "avatar_url": "https://lh3.googleusercontent.com/a/x", "iss": "https://accounts.google.com"}}
+        route.fulfill(status=200, headers={**CORS, "content-type": "application/json"}, body=json.dumps(
+            {"access_token": "fake.jwt.token", "token_type": "bearer", "expires_in": 3600, "expires_at": now + 3600, "refresh_token": "fakerefresh", "user": user}))
+    def api_mock(route):  # the fake token is not a real JWT, so answer My events locally
+        if route.request.method == "OPTIONS": return route.fulfill(status=204, headers=CORS, body="")
+        route.fulfill(status=200, headers={**CORS, "content-type": "application/json"}, body=json.dumps({"events": []}))
+    page.route("**/auth/v1/authorize*", authorize)
+    if come_back:
+        page.route("**/auth/v1/token?grant_type=pkce*", token)
+        page.route(API, api_mock)
+        page.goto(BASE + "#/login"); page.wait_for_selector("#g-btn")
+    page.click("#g-btn")
+    t0 = time.time()
+    while "host" not in out and time.time() - t0 < 20: page.wait_for_timeout(250)
+    return out
 
 def save():
     json.dump(st, open(STATE, "w"), indent=1)
@@ -289,8 +327,27 @@ with sync_playwright() as p:
         pg.goto(BASE + "#/login"); pg.wait_for_selector("#f-auth")
         pg.fill("#em", st["host_user"]); pg.fill("#pw", "wrong-password-1"); pg.click("#a-go")
         pg.wait_for_selector(".err-box"); ok("wrong host password refused", "salah" in pg.inner_text(".err-box"))
-        pg.click("#g-btn"); pg.wait_for_timeout(1500)
-        ok("Google button wired (shows 'not switched on yet' until OAuth client is added)", pg.locator(".err-box").count() >= 1, pg.inner_text("#a-err"))
+        g = google_redirect(pg)
+        ok("Google button sends the host to Google sign-in (accounts.google.com, our client id, back to the app)",
+           g.get("host") == "accounts.google.com" and g.get("client_id") == GOOGLE_CLIENT_ID and g.get("redirect_to", "").startswith(BASE.rstrip("/")), g)
+        c.close()
+
+    elif PHASE == "google":
+        # Google login round trip without a real Google account: the authorize step is checked for real
+        # (Supabase answers with a redirect to accounts.google.com), then Google's return is simulated:
+        # the app gets ?code=..., supabase-js swaps it at /auth/v1/token (mocked with a Google-shaped user).
+        c, pg, path = ctx(b, "hostG", fresh=True)
+        g = google_redirect(pg, come_back=True)
+        ok("Google sign-in redirect points to accounts.google.com with our client id", g.get("host") == "accounts.google.com" and g.get("client_id") == GOOGLE_CLIENT_ID, g)
+        pg.wait_for_selector(".card h1", timeout=20000); pg.wait_for_timeout(800)
+        ok("after Google returns, host lands on My events", pg.url.endswith("#/events") and pg.locator("text=Majlis saya").count() >= 1, pg.url)
+        ok("Google name shown as display name", "Hale Irwin" in pg.inner_text(".page"), pg.inner_text(".page p.muted")[:60])
+        ok("swap used PKCE with the code Google returned", g.get("token_body", {}).get("auth_code") == "fake-google-code", g.get("token_body"))
+        shot(pg, "19-host-google-return")
+        # a cancelled Google sign-in comes back with ?error= -> login page with a message
+        pg.evaluate("localStorage.clear()")
+        pg.goto(BASE + "?error=access_denied&error_description=cancelled"); pg.wait_for_selector("#f-auth")
+        ok("cancelled Google sign-in returns to login with a message", pg.locator(".err-box").count() == 1, pg.inner_text("#a-err"))
         c.close()
 
     elif PHASE == "instant":

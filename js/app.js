@@ -32,7 +32,7 @@ function errMsg(e) {
   };
   return t(map[c] || "err_generic");
 }
-function shell({ hero = "big", body = "", back = null }) {
+function shell({ hero = "big", body = "", back = null, page = "" }) {
   const lang = getLang();
   return `
   <header class="hero ${hero === "small" ? "small" : ""}">
@@ -47,7 +47,7 @@ function shell({ hero = "big", body = "", back = null }) {
     <div class="logo-wrap">${art("logo", "Snap", "Quest")}</div>
     <div class="hero-art">${art("cameraArt", "hero-cam")}</div>
   </header>
-  <main class="page">${body}</main>`;
+  <main class="page ${page}">${body}</main>`;
 }
 function render(html) {
   app.innerHTML = html;
@@ -72,12 +72,22 @@ function confirmDialog(msg, { input = null, danger = false } = {}) {
     d.innerHTML = `<div class="card"><p>${esc(msg)}</p>${input !== null ? `<input class="input code" id="dlg-in" autocomplete="off">` : ""}
       <div class="btngrid" style="margin-top:14px"><button class="btn ghost" data-v="0">${t("cancel")}</button><button class="btn ${danger ? "danger" : ""}" data-v="1">${t("ok")}</button></div></div>`;
     document.body.appendChild(d);
+    const stop = fitVisualViewport(d);
     d.addEventListener("click", (e) => {
       const b = e.target.closest("[data-v]"); if (!b) return;
-      const v = b.dataset.v === "1" ? (input !== null ? $("#dlg-in", d).value : true) : false; d.remove(); res(v);
+      const v = b.dataset.v === "1" ? (input !== null ? $("#dlg-in", d).value : true) : false; stop(); d.remove(); res(v);
     });
     $("#dlg-in", d)?.focus();
   });
+}
+
+// Keep a fixed overlay inside the visible area when the on-screen keyboard opens (iOS keeps
+// the layout viewport full height, so a centred dialog would sit under the keyboard).
+function fitVisualViewport(el) {
+  const vv = window.visualViewport; if (!vv) return () => {};
+  const fit = () => { el.style.top = vv.offsetTop + "px"; el.style.height = vv.height + "px"; el.style.bottom = "auto"; };
+  vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
+  return () => { vv.removeEventListener("resize", fit); vv.removeEventListener("scroll", fit); };
 }
 
 // ---------- router ----------
@@ -156,6 +166,7 @@ async function viewLogin(signup) {
       <hr class="hr"><p class="muted small center" style="margin:0">${t("login_note")}</p>
     </section>` }));
   const showErr = (k) => ($("#a-err").innerHTML = `<div class="err-box">${t(k)}</div>`);
+  if (sessionStorage.getItem("sq_oauth_err")) { sessionStorage.removeItem("sq_oauth_err"); showErr("err_google_fail"); }
   $("#g-btn").addEventListener("click", async () => {
     try {
       const s = await fetch(SUPABASE_URL + "/auth/v1/settings", { headers: { apikey: SUPABASE_ANON_KEY } }).then((r) => r.json());
@@ -203,7 +214,7 @@ async function viewEvents() {
   const item = (e) => `
     <a class="evitem" href="#/ev/${e.code}">
       <div class="ev-ic">${art("cameraArt")}</div>
-      <div class="grow" style="min-width:0">
+      <div class="grow">
         <div class="ev-t">${esc(e.name)}</div>
         <div class="ev-s">${fmtDate(e.event_date)}</div>
         <div class="ev-s">${e.cameras_used}/${e.cameras} ${t("cams_used")} · ${e.photos} ${t("photos")}</div>
@@ -213,7 +224,7 @@ async function viewEvents() {
   const sect = (k) => (groups[k].length ? `<div class="sect-t">${t(k).toUpperCase()}</div><div class="evlist">${groups[k].map(item).join("")}</div>` : "");
   render(shell({ hero: "small", back: "#/", body: `
     <section class="card">
-      <div class="row"><h1 class="grow" style="margin:0">${t("my_events")}</h1></div>
+      <h1 style="margin:0">${t("my_events")}</h1>
       <p class="muted small" style="margin:6px 0 14px">${esc(displayName(u))}</p>
       <a class="btn" href="#/new">${t("new_event")}</a>
       ${evs.length ? sect("live") + sect("upcoming") + sect("ended") : `<div class="empty">${art("cameraArt")}<p>${t("no_events")}</p></div>`}
@@ -231,12 +242,12 @@ async function viewCreate() {
       <form id="f-new">
         <label class="lbl" for="n">${t("ev_name")}</label>
         <input class="input" id="n" required maxlength="80" placeholder="${t("ev_name_ph")}">
-        <div class="btngrid">
+        <div class="grid2">
           <div><label class="lbl" for="d">${t("ev_date")}</label><input class="input" id="d" type="date" required value="${todayMYT()}" min="${todayMYT()}"></div>
           <div><label class="lbl" for="et">${t("ev_end")}</label><input class="input" id="et" type="time" required value="23:00"></div>
         </div>
         <p class="hint">${t("ev_end_hint")}</p>
-        <label class="row small" style="margin-top:8px;gap:8px"><input type="checkbox" id="nd" style="width:22px;height:22px"> ${t("next_day")}</label>
+        <label class="check small"><input type="checkbox" id="nd"> <span>${t("next_day")}</span></label>
         <label class="lbl" for="cams">${t("ev_cams")}</label>
         <div class="stepper"><button type="button" class="btn ghost sm" data-step="-5" data-for="cams">−</button>
           <input class="input" id="cams" type="number" inputmode="numeric" min="1" max="200" value="50" required>
@@ -286,9 +297,10 @@ async function viewHost(code, tab) {
   const draw = () => {
     const ev = data.event;
     const nPhotos = data.stats.photos;
-    render(shell({ hero: "small", back: "#/events", body: `
+    render(shell({ hero: "small", back: "#/events", page: "dash", body: `
+      <div class="dash-side">
       <section class="card">
-        <div class="row" style="align-items:flex-start"><h1 class="grow" style="margin:0 0 6px;font-size:26px;overflow-wrap:anywhere">${esc(ev.name)}</h1>${pill(ev)}</div>
+        <div class="headrow"><h1 class="ev-name">${esc(ev.name)}</h1>${pill(ev)}</div>
         <p class="muted small" style="margin:0 0 14px">${fmtDate(ev.event_date)} · ${ev.ended ? t("ended_at") + " " + fmtDateTime(ev.closed_at || ev.ends_at) : t("ends") + " " + fmtDateTime(ev.ends_at)} · <span class="pixel" style="font-size:11px">${ev.code}</span></p>
         <div class="stats">
           <div class="stat"><b>${ev.cameras_used}/${ev.cameras}</b><span>${t("cams_used")}</span></div>
@@ -299,7 +311,8 @@ async function viewHost(code, tab) {
       <div class="tabs noprint" role="tablist">
         ${["qr", "gallery", "settings"].map((k) => `<button role="tab" data-tab="${k}" aria-selected="${tab === k}">${t("tab_" + k)}${k === "gallery" ? ` (${nPhotos})` : ""}</button>`).join("")}
       </div>
-      <section class="card" id="tabbody"></section>` }));
+      </div>
+      <section class="card dash-main tab-${tab}" id="tabbody"></section>` }));
     $$("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; history.replaceState(null, "", `#/ev/${code}?tab=${tab}`); draw(); }));
     ({ qr: drawQR, gallery: drawGallery, settings: drawSettings })[tab]?.($("#tabbody"));
   };
@@ -328,15 +341,15 @@ async function viewHost(code, tab) {
     const withPhotos = data.guests.filter((g) => g.photos.length);
     const flat = []; data.guests.forEach((g) => g.photos.forEach((p) => flat.push({ ...p, guest: g.name })));
     el.innerHTML = `
-      <div class="row wrap noprint" style="margin-bottom:14px">
+      <div class="row noprint" style="margin-bottom:14px">
         <button class="btn sm grow" id="zipall" ${flat.length ? "" : "disabled"}>${art("icon", "dl")} ${t("dl_all")}</button>
-        <button class="btn ghost sm" id="rf" aria-label="refresh">↻</button>
+        <button class="btn ghost sm icon-sm" id="rf" aria-label="refresh">↻</button>
       </div>
       <div id="zipbar" hidden><div class="bar"><i></i></div><p class="small muted center" id="ziptxt"></p></div>
       ${withPhotos.length ? withPhotos.map((g) => `
         <div class="guest-sec">
-          <div class="guest-h"><b>${esc(g.name)}</b><span class="row"><span class="muted small">${t("guest_n", { n: g.photos.length })}</span>
-            <button class="btn ghost sm" data-zip="${g.id}" style="min-height:34px;padding:4px 10px">${t("dl_guest")}</button></span></div>
+          <div class="guest-h"><b>${esc(g.name)}</b><span class="gh-r"><span class="muted small">${t("guest_n", { n: g.photos.length })}</span>
+            <button class="btn ghost sm" data-zip="${g.id}">${t("dl_guest")}</button></span></div>
           <div class="thumbs">${g.photos.map((p) => `<button class="thumb" data-pid="${p.id}"><img loading="lazy" src="${esc(p.thumb)}" alt=""><span class="n">${p.seq}</span></button>`).join("")}</div>
         </div>`).join("") : `<div class="empty">${art("cameraArt")}<p>${t("no_photos")}</p></div>`}
       ${data.guests.filter((g) => !g.photos.length).length ? `<p class="muted small">${t("guests")}: ${data.guests.filter((g) => !g.photos.length).map((g) => esc(g.name)).join(", ")} (0)</p>` : ""}`;
@@ -357,7 +370,7 @@ async function viewHost(code, tab) {
       <label class="lbl">${t("extend")}</label>
       <div class="row wrap">${[[30, "30 " + t("min")], [60, "1 " + t("hour")], [180, "3 " + t("hour")]].map(([m, l]) => `<button class="btn ghost sm grow" data-ext="${m}">+${l}</button>`).join("")}</div>
       <label class="lbl" for="addn">${t("add_cams")}</label>
-      <div class="row"><input class="input grow" id="addn" type="number" inputmode="numeric" min="1" max="200" value="10"><button class="btn sm" id="addc">${t("add")}</button></div>
+      <div class="row addrow"><input class="input grow" id="addn" type="number" inputmode="numeric" min="1" max="200" value="10"><button class="btn sm" id="addc">${t("add")}</button></div>
       <hr class="hr">
       <button class="btn danger" id="del">${t("delete_ev")}</button>`;
     const upd = async (body) => {
@@ -435,15 +448,22 @@ const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) ||
 
 function viewer(list, idx, title) {
   if (idx < 0) return;
-  const m = document.createElement("div"); m.className = "modal"; document.body.appendChild(m);
+  const m = document.createElement("div"); m.className = "modal"; m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true"); document.body.appendChild(m);
+  const key = (e) => {
+    if (!m.isConnected) return document.removeEventListener("keydown", key);
+    if (e.key === "Escape") { m.remove(); document.removeEventListener("keydown", key); }
+    else if (e.key === "ArrowLeft" && idx) { idx--; show(); }
+    else if (e.key === "ArrowRight" && idx < list.length - 1) { idx++; show(); }
+  };
+  document.addEventListener("keydown", key);
   const show = () => {
     const p = list[idx];
     m.innerHTML = `
       <div class="mbar"><div class="t">${esc(p.guest || title)} · #${p.seq}</div>
-        <div class="row"><button class="btn sm" id="vdl">${art("icon", "dl")}</button><button class="btn ghost sm" id="vx" aria-label="close">✕</button></div></div>
+        <div class="row"><button class="btn sm icon-sm" id="vdl" aria-label="${t("download")}">${art("icon", "dl")}</button><button class="btn ghost sm icon-sm" id="vx" aria-label="close">✕</button></div></div>
       <div class="mimg"><img src="${esc(p.url)}" alt=""></div>
       <div class="mnav"><button class="btn ghost" id="vp" ${idx ? "" : "disabled"}>${t("prev")}</button><button class="btn ghost" id="vn" ${idx < list.length - 1 ? "" : "disabled"}>${t("next")}</button></div>`;
-    $("#vx", m).onclick = () => m.remove();
+    $("#vx", m).onclick = () => { m.remove(); document.removeEventListener("keydown", key); };
     $("#vp", m).onclick = () => { idx--; show(); };
     $("#vn", m).onclick = () => { idx++; show(); };
     $("#vdl", m).onclick = async () => { const b = await fetch(p.url).then((r) => r.blob()); saveBlob(b, `${safeName(p.guest || title)}-${String(p.seq).padStart(2, "0")}.jpg`); };
@@ -676,8 +696,8 @@ async function viewRoll(code) {
       ${q.map(() => `<div class="thumb pending">${t("uploading", { n: "" })}</div>`).join("")}</div>`;
   render(shell({ hero: "small", body: `
     <section class="card">
-      <div class="row"><h1 class="grow" style="margin:0">${t("my_roll")}</h1><span class="pill">${st.guest.shots_used}/${ev.shots} ${t("taken")}</span></div>
-      <p class="muted small" style="margin:6px 0 14px">${esc(ev.name)} · ${esc(st.guest.name)}</p>
+      <div class="headrow"><h1>${t("my_roll")}</h1><span class="pill">${st.guest.shots_used}/${ev.shots} ${t("taken")}</span></div>
+      <p class="muted small names" style="margin:6px 0 14px">${esc(ev.name)} · ${esc(st.guest.name)}</p>
       ${grid}
       <p class="muted small" style="margin-top:12px">${t("only_yours")}</p>
       ${!ev.ended && st.guest.shots_left > 0 ? `<a class="btn" href="#/e/${code}/cam">${t("back_cam")}</a>` : ""}
@@ -699,9 +719,11 @@ async function boot() {
   const u = new URL(location.href);
   const e = u.searchParams.get("e");
   if (u.searchParams.has("code") || u.searchParams.has("error")) {
-    // returning from Google OAuth (PKCE): supabase-js exchanges ?code= itself
-    try { await sb.auth.getSession(); } catch {}
-    history.replaceState(null, "", u.pathname + "#/events");
+    // returning from Google OAuth (PKCE): supabase-js exchanges ?code= itself during init
+    let ok = false;
+    if (!u.searchParams.has("error")) { try { const { data } = await sb.auth.getSession(); ok = !!data?.session; } catch {} }
+    if (!ok) sessionStorage.setItem("sq_oauth_err", "1");
+    history.replaceState(null, "", u.pathname + (ok ? "#/events" : "#/login"));
   } else if (e) {
     history.replaceState(null, "", u.pathname + "#/e/" + e.toUpperCase().replace(/[^A-Z0-9]/g, ""));
   }
