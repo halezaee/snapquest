@@ -1,0 +1,88 @@
+/* =========================================================
+   THEME: pixel  (arcade / pixel-art look)
+   Every colour, font, border, radius and shadow the app uses
+   comes from these custom properties. To add a theme, copy this
+   file to css/themes/<id>.css, change the values under
+   :root[data-theme="<id>"], add js/themes/<id>.js for the art,
+   and register it in js/theme.js. No app logic changes needed.
+   ========================================================= */
+@font-face { font-family: "SQPixel"; src: url("../../fonts/pixel.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "SQBody"; src: url("../../fonts/nunito-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "SQBody"; src: url("../../fonts/nunito-800.woff2") format("woff2"); font-weight: 800; font-display: swap; }
+@font-face { font-family: "SQBody"; src: url("../../fonts/nunito-900.woff2") format("woff2"); font-weight: 900; font-display: swap; }
+
+:root[data-theme="pixel"] {
+  /* type */
+  --font-body: "SQBody", "Nunito", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "SQPixel", "Courier New", monospace;
+  --font-heading: var(--font-body);
+  --heading-weight: 900;
+  --heading-tracking: -0.02em;
+
+  /* palette */
+  --ink: #17172b;
+  --ink-soft: #55576f;
+  --page-bg: #6b6f86;
+  --page-bg-2: #5d6178;
+  --page-stripe: #8a8ea3;
+  --card: #fdfbf4;
+  --card-2: #f4efe0;
+  --field: #ffffff;
+  --accent: #ffd93b;
+  --accent-ink: #17172b;
+  --accent-2: #ff6b5b;
+  --ok: #2fae5b;
+  --warn: #ff9f1c;
+  --danger: #e8453c;
+  --info: #3a7bd5;
+  --muted: #8b8da0;
+  --logo-a: #ffffff;
+  --logo-b: #ffd93b;
+  --logo-outline: #17172b;
+
+  /* shape */
+  --border-w: 3px;
+  --radius: 18px;
+  --radius-sm: 12px;
+  --radius-pill: 999px;
+  --btn-shadow: 0 6px 0 var(--ink);
+  --btn-shadow-press: 0 2px 0 var(--ink);
+  --card-shadow: 0 8px 0 rgba(23,23,43,.35);
+  --focus: 0 0 0 4px rgba(255,217,59,.7);
+
+  /* hero */
+  --hero-h: 300px;
+  --sky-top: #6fc0f0;
+  --sky-bottom: #c4e9fc;
+
+  /* camera screen */
+  --cam-bg: #17172b;
+  --cam-body: #ffd93b;
+  --cam-body-2: #2a2a40;
+  --cam-trim: #e8453c;
+  --cam-screen: #0d0d18;
+  --cam-counter-bg: #10101c;
+  --cam-counter-ink: #ff6b5b;
+
+  /* pixel-only touches */
+  --pixel-render: pixelated;
+}
+
+/* road stripe under the hero, like the reference */
+:root[data-theme="pixel"] body {
+  background:
+    repeating-linear-gradient(90deg, transparent 0 38px, var(--page-bg-2) 38px 40px),
+    var(--page-bg);
+}
+:root[data-theme="pixel"] .hero::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 10px;
+  background: repeating-linear-gradient(90deg, #c9ccd8 0 22px, #9599ad 22px 26px);
+  border-top: 3px solid var(--ink);
+}
+:root[data-theme="pixel"] .logo { image-rendering: pixelated; }
+:root[data-theme="pixel"] .logo span {
+  text-shadow:
+    3px 0 0 var(--logo-outline), -3px 0 0 var(--logo-outline), 0 3px 0 var(--logo-outline), 0 -3px 0 var(--logo-outline),
+    3px 3px 0 var(--logo-outline), -3px 3px 0 var(--logo-outline), 3px -3px 0 var(--logo-outline), -3px -3px 0 var(--logo-outline),
+    0 7px 0 var(--logo-outline), 3px 7px 0 var(--logo-outline), -3px 7px 0 var(--logo-outline);
+}

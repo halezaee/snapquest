@@ -1,0 +1,710 @@
+import { t, getLang, setLang, fmtDateTime, fmtTime, fmtDate } from "./i18n.js";
+import { applyTheme, art } from "./theme.js";
+import { sb, call, currentUser, displayName, toEmail, guestToken, setGuestToken, clearGuestToken } from "./api.js";
+import { Camera, fromFile, isTouch, click } from "./camera.js";
+import { enqueue, pending, flush } from "./queue.js";
+import { PUBLIC_BASE, SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const app = document.getElementById("app");
+const baseUrl = () => location.origin + location.pathname;
+const guestLink = (code) => (location.hostname.endsWith("github.io") ? PUBLIC_BASE : baseUrl()) + "?e=" + code;
+const todayMYT = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur" }).format(new Date());
+let cleanup = null;
+let deferredInstall = null;
+
+applyTheme("pixel");
+
+// ---------- UI helpers ----------
+function toast(msg, err = false, ms = 2600) {
+  $(".toast")?.remove();
+  const d = document.createElement("div"); d.className = "toast" + (err ? " err" : ""); d.textContent = msg; d.setAttribute("role", "status");
+  document.body.appendChild(d); setTimeout(() => d.remove(), ms);
+}
+function errMsg(e) {
+  const c = e?.code || e?.message || e;
+  const map = {
+    rate_limited: "err_rate", login_required: "err_login", no_cameras_left: "no_cams", event_ended: "ev_over",
+    event_not_found: "ev_not_found", recovery_not_found: "recover_bad", end_in_past: "err_end_past", bad_date: "err_bad_date",
+    not_fresh: "not_fresh", no_shots_left: "film_done",
+  };
+  return t(map[c] || "err_generic");
+}
+function shell({ hero = "big", body = "", back = null }) {
+  const lang = getLang();
+  return `
+  <header class="hero ${hero === "small" ? "small" : ""}">
+    ${art("heroScene")}
+    <div class="topbar">
+      <div>${back ? `<a class="chip" href="${back}">← ${t("back")}</a>` : ""}</div>
+      <div class="row">
+        ${deferredInstall && hero !== "small" ? `<button class="chip" id="install">${t("install")}</button>` : ""}
+        <button class="chip lang" id="lang" aria-label="Language">${lang === "ms" ? "BM" : "EN"} ⇄ ${lang === "ms" ? "EN" : "BM"}</button>
+      </div>
+    </div>
+    <div class="logo-wrap">${art("logo", "Snap", "Quest")}</div>
+    <div class="hero-art">${art("cameraArt", "hero-cam")}</div>
+  </header>
+  <main class="page">${body}</main>`;
+}
+function render(html) {
+  app.innerHTML = html;
+  $("#lang")?.addEventListener("click", () => { setLang(getLang() === "ms" ? "en" : "ms"); route(); });
+  $("#install")?.addEventListener("click", async () => { deferredInstall?.prompt(); deferredInstall = null; });
+  window.scrollTo(0, 0);
+}
+const spinner = () => `<div class="card"><div class="spinner"></div></div>`;
+function pill(ev) {
+  const st = evStatus(ev);
+  return `<span class="pill ${st}">${t(st)}</span>`;
+}
+function evStatus(ev) {
+  if (ev.ended) return "ended";
+  return ev.event_date > todayMYT() ? "upcoming" : "live";
+}
+function confirmDialog(msg, { input = null, danger = false } = {}) {
+  return new Promise((res) => {
+    const d = document.createElement("div"); d.className = "dialog";
+    d.innerHTML = `<div class="card"><p>${esc(msg)}</p>${input !== null ? `<input class="input code" id="dlg-in" autocomplete="off">` : ""}
+      <div class="btngrid" style="margin-top:14px"><button class="btn ghost" data-v="0">${t("cancel")}</button><button class="btn ${danger ? "danger" : ""}" data-v="1">${t("ok")}</button></div></div>`;
+    document.body.appendChild(d);
+    d.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-v]"); if (!b) return;
+      const v = b.dataset.v === "1" ? (input !== null ? $("#dlg-in", d).value : true) : false; d.remove(); res(v);
+    });
+    $("#dlg-in", d)?.focus();
+  });
+}
+
+// ---------- router ----------
+async function route() {
+  if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
+  $(".modal")?.remove();
+  const hash = location.hash.replace(/^#\/?/, "");
+  const [path, qs] = hash.split("?");
+  const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  const q = new URLSearchParams(qs || "");
+  try {
+    if (!parts.length) return viewLanding();
+    switch (parts[0]) {
+      case "login": return viewLogin(q.get("m") === "signup");
+      case "events": return viewEvents();
+      case "new": return viewCreate();
+      case "ev": return viewHost(parts[1], q.get("tab") || (q.has("new") ? "qr" : "gallery"));
+      case "e":
+        if (parts[2] === "cam") return viewCamera(parts[1]);
+        if (parts[2] === "roll") return viewRoll(parts[1]);
+        return viewGuestEvent(parts[1]);
+      case "recover": return viewRecover(parts[1] || "");
+      default: return viewLanding();
+    }
+  } catch (e) { console.error(e); render(shell({ hero: "small", body: `<div class="card"><div class="err-box">${errMsg(e)}</div><a class="btn" href="#/">OK</a></div>` })); }
+}
+
+// ---------- landing ----------
+async function viewLanding() {
+  const u = await currentUser();
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) && !navigator.standalone;
+  render(shell({ body: `
+    <section class="card">
+      <h1>${t("guest_title")}</h1>
+      <p class="muted">${t("guest_sub")}</p>
+      <form id="f-code">
+        <label class="lbl" for="code">${t("event_code")}</label>
+        <input class="input code" id="code" maxlength="8" autocomplete="off" autocapitalize="characters" placeholder="ABC123" required>
+        <div style="height:14px"></div>
+        <button class="btn">${t("go")}</button>
+      </form>
+      <p class="center small" style="margin:10px 0 0"><a class="linkbtn small" href="#/recover">${t("continue_cam")}</a></p>
+    </section>
+    <section class="card">
+      <h2>${t("host_title")}</h2>
+      <p class="muted">${t("host_sub")}</p>
+      <a class="btn ${u ? "" : "ghost"}" href="${u ? "#/events" : "#/login"}">${u ? t("my_events_btn") : t("host_btn")}</a>
+    </section>
+    <p class="muted small center" style="color:#fff">${esc(t("tagline"))}${ios ? "<br>" + t("ios_install") : ""}</p>` }));
+  $("#f-code").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const c = $("#code").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (c) location.hash = "#/e/" + c;
+  });
+}
+
+// ---------- host auth ----------
+async function viewLogin(signup) {
+  if (await currentUser()) { location.hash = "#/events"; return; }
+  render(shell({ hero: "small", back: "#/", body: `
+    <section class="card">
+      <h1>${signup ? t("signup") : t("login")}</h1>
+      <button class="btn ghost" id="g-btn">${art("googleIcon")}<span>${t("google")}</span></button>
+      <div class="row" style="margin:16px 0 4px"><hr class="hr grow" style="margin:0"><span class="muted small">${t("or")}</span><hr class="hr grow" style="margin:0"></div>
+      <form id="f-auth">
+        ${signup ? `<label class="lbl" for="dn">${t("display_name")}</label><input class="input" id="dn" maxlength="40" placeholder="${t("display_name_ph")}" autocomplete="name">` : ""}
+        <label class="lbl" for="em">${t("email_or_user")}</label>
+        <input class="input" id="em" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="${t("email_or_user_ph")}">
+        <label class="lbl" for="pw">${t("password")}</label>
+        <input class="input" id="pw" type="password" required minlength="8" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="${t("password_ph")}">
+        <div id="a-err"></div>
+        <div style="height:16px"></div>
+        <button class="btn" id="a-go">${signup ? t("signup") : t("login")}</button>
+      </form>
+      <p class="center" style="margin:12px 0 0"><a class="linkbtn" href="#/login${signup ? "" : "?m=signup"}">${signup ? t("have_account") : t("no_account")}</a></p>
+      <hr class="hr"><p class="muted small center" style="margin:0">${t("login_note")}</p>
+    </section>` }));
+  const showErr = (k) => ($("#a-err").innerHTML = `<div class="err-box">${t(k)}</div>`);
+  $("#g-btn").addEventListener("click", async () => {
+    try {
+      const s = await fetch(SUPABASE_URL + "/auth/v1/settings", { headers: { apikey: SUPABASE_ANON_KEY } }).then((r) => r.json());
+      if (!s?.external?.google) return showErr("err_google_off");
+    } catch {}
+    const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: baseUrl() } });
+    if (error) showErr("err_google_off");
+  });
+  $("#f-auth").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = toEmail($("#em").value); const pw = $("#pw").value;
+    if (id.error) return showErr(id.error);
+    if (pw.length < 8) return showErr("err_pw");
+    $("#a-go").disabled = true;
+    try {
+      if (signup) {
+        const dn = ($("#dn")?.value || "").trim() || id.username || id.email.split("@")[0];
+        const { data, error } = await sb.auth.signUp({ email: id.email, password: pw, options: { data: { display_name: dn, username: id.username || null } } });
+        if (error) return showErr(/already|registered|exists/i.test(error.message) ? "err_exists" : /password/i.test(error.message) ? "err_pw" : "err_generic");
+        if (!data.session) { const r = await sb.auth.signInWithPassword({ email: id.email, password: pw }); if (r.error) return showErr("err_generic"); }
+      } else {
+        const { error } = await sb.auth.signInWithPassword({ email: id.email, password: pw });
+        if (error) return showErr(/rate|many/i.test(error.message) ? "err_rate" : "err_cred");
+      }
+      location.hash = "#/events";
+    } finally { const b = $("#a-go"); if (b) b.disabled = false; }
+  });
+}
+async function needHost() {
+  const u = await currentUser();
+  if (!u) { location.hash = "#/login"; return null; }
+  return u;
+}
+
+// ---------- my events ----------
+async function viewEvents() {
+  const u = await needHost(); if (!u) return;
+  render(shell({ hero: "small", back: "#/", body: spinner() }));
+  let evs = [];
+  try { evs = (await call("my_events", {}, { host: true })).events; }
+  catch (e) { if (e.code === "login_required") { await sb.auth.signOut(); location.hash = "#/login"; return; } throw e; }
+  const groups = { live: [], upcoming: [], ended: [] };
+  for (const e of evs) groups[evStatus(e)].push(e);
+  groups.upcoming.sort((a, b) => a.ends_at.localeCompare(b.ends_at));
+  const item = (e) => `
+    <a class="evitem" href="#/ev/${e.code}">
+      <div class="ev-ic">${art("cameraArt")}</div>
+      <div class="grow" style="min-width:0">
+        <div class="ev-t">${esc(e.name)}</div>
+        <div class="ev-s">${fmtDate(e.event_date)} · ${e.cameras_used}/${e.cameras} ${t("cams_used")} · ${e.photos} ${t("photos")}</div>
+      </div>
+      ${pill(e)}
+    </a>`;
+  const sect = (k) => (groups[k].length ? `<div class="sect-t">${t(k).toUpperCase()}</div><div class="evlist">${groups[k].map(item).join("")}</div>` : "");
+  render(shell({ hero: "small", back: "#/", body: `
+    <section class="card">
+      <div class="row"><h1 class="grow" style="margin:0">${t("my_events")}</h1></div>
+      <p class="muted small" style="margin:6px 0 14px">${esc(displayName(u))}</p>
+      <a class="btn" href="#/new">${t("new_event")}</a>
+      ${evs.length ? sect("live") + sect("upcoming") + sect("ended") : `<div class="empty">${art("cameraArt")}<p>${t("no_events")}</p></div>`}
+      <hr class="hr"><button class="linkbtn" id="logout">${t("logout")}</button>
+    </section>` }));
+  $("#logout").addEventListener("click", async () => { await sb.auth.signOut(); location.hash = "#/"; });
+}
+
+// ---------- create event ----------
+async function viewCreate() {
+  const u = await needHost(); if (!u) return;
+  render(shell({ hero: "small", back: "#/events", body: `
+    <section class="card">
+      <h1>${t("create_title")}</h1>
+      <form id="f-new">
+        <label class="lbl" for="n">${t("ev_name")}</label>
+        <input class="input" id="n" required maxlength="80" placeholder="${t("ev_name_ph")}">
+        <div class="btngrid">
+          <div><label class="lbl" for="d">${t("ev_date")}</label><input class="input" id="d" type="date" required value="${todayMYT()}" min="${todayMYT()}"></div>
+          <div><label class="lbl" for="et">${t("ev_end")}</label><input class="input" id="et" type="time" required value="23:00"></div>
+        </div>
+        <p class="hint">${t("ev_end_hint")}</p>
+        <label class="row small" style="margin-top:8px;gap:8px"><input type="checkbox" id="nd" style="width:22px;height:22px"> ${t("next_day")}</label>
+        <label class="lbl" for="cams">${t("ev_cams")}</label>
+        <div class="stepper"><button type="button" class="btn ghost sm" data-step="-5" data-for="cams">−</button>
+          <input class="input" id="cams" type="number" inputmode="numeric" min="1" max="200" value="50" required>
+          <button type="button" class="btn ghost sm" data-step="5" data-for="cams">+</button></div>
+        <label class="lbl" for="shots">${t("ev_shots")}</label>
+        <div class="stepper"><button type="button" class="btn ghost sm" data-step="-1" data-for="shots">−</button>
+          <input class="input" id="shots" type="number" inputmode="numeric" min="1" max="100" value="24" required>
+          <button type="button" class="btn ghost sm" data-step="1" data-for="shots">+</button></div>
+        <label class="lbl">${t("reveal")}</label>
+        <div class="seg">
+          <label><input type="radio" name="rv" value="after" checked><span>${t("reveal_after")}<small>${t("reveal_after_s")}</small></span></label>
+          <label><input type="radio" name="rv" value="instant"><span>${t("reveal_instant")}<small>${t("reveal_instant_s")}</small></span></label>
+        </div>
+        <div id="c-err"></div>
+        <div style="height:18px"></div>
+        <button class="btn" id="c-go">${t("create_btn")}</button>
+      </form>
+    </section>` }));
+  $$("[data-step]").forEach((b) => b.addEventListener("click", () => {
+    const i = $("#" + b.dataset.for); const v = Math.min(+i.max, Math.max(+i.min, (+i.value || 0) + +b.dataset.step)); i.value = v;
+  }));
+  $("#f-new").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const go = $("#c-go"); go.disabled = true; go.textContent = t("creating");
+    try {
+      const r = await call("create_event", {
+        name: $("#n").value, event_date: $("#d").value, end_time: $("#et").value, end_next_day: $("#nd").checked,
+        cameras: +$("#cams").value, shots: +$("#shots").value, reveal: $("input[name=rv]:checked").value, theme: "pixel",
+      }, { host: true });
+      location.hash = `#/ev/${r.event.code}?new`;
+    } catch (err) {
+      $("#c-err").innerHTML = `<div class="err-box">${errMsg(err)}</div>`; go.disabled = false; go.textContent = t("create_btn");
+    }
+  });
+}
+
+// ---------- host dashboard ----------
+async function viewHost(code, tab) {
+  const u = await needHost(); if (!u) return;
+  render(shell({ hero: "small", back: "#/events", body: spinner() }));
+  let data;
+  const load = async () => { data = await call("host_event", { code }, { host: true }); };
+  try { await load(); } catch (e) {
+    if (e.code === "login_required") { location.hash = "#/login"; return; }
+    render(shell({ hero: "small", back: "#/events", body: `<div class="card"><div class="err-box">${errMsg(e)}</div></div>` })); return;
+  }
+  const draw = () => {
+    const ev = data.event;
+    const nPhotos = data.stats.photos;
+    render(shell({ hero: "small", back: "#/events", body: `
+      <section class="card">
+        <div class="row" style="align-items:flex-start"><h1 class="grow" style="margin:0 0 6px;font-size:26px;overflow-wrap:anywhere">${esc(ev.name)}</h1>${pill(ev)}</div>
+        <p class="muted small" style="margin:0 0 14px">${fmtDate(ev.event_date)} · ${ev.ended ? t("ended_at") + " " + fmtDateTime(ev.closed_at || ev.ends_at) : t("ends") + " " + fmtDateTime(ev.ends_at)} · <span class="pixel" style="font-size:11px">${ev.code}</span></p>
+        <div class="stats">
+          <div class="stat"><b>${ev.cameras_used}/${ev.cameras}</b><span>${t("cams_used")}</span></div>
+          <div class="stat"><b>${data.stats.shots_taken}</b><span>${t("shots_taken")}</span></div>
+          <div class="stat"><b>${ev.cameras_left}</b><span>${t("cams_left")}</span></div>
+        </div>
+      </section>
+      <div class="tabs noprint" role="tablist">
+        ${["qr", "gallery", "settings"].map((k) => `<button role="tab" data-tab="${k}" aria-selected="${tab === k}">${t("tab_" + k)}${k === "gallery" ? ` (${nPhotos})` : ""}</button>`).join("")}
+      </div>
+      <section class="card" id="tabbody"></section>` }));
+    $$("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; history.replaceState(null, "", `#/ev/${code}?tab=${tab}`); draw(); }));
+    ({ qr: drawQR, gallery: drawGallery, settings: drawSettings })[tab]?.($("#tabbody"));
+  };
+
+  function drawQR(el) {
+    const ev = data.event; const link = guestLink(ev.code);
+    el.innerHTML = `
+      <h2 class="center">${t("scan_me")}</h2>
+      <div class="qrbox"><canvas id="qr"></canvas></div>
+      <div class="codebig">${ev.code}</div>
+      <p class="center muted small">${t("event_code")}</p>
+      <div class="linkline" id="lnk">${esc(link)}</div>
+      <div class="btngrid noprint">
+        <button class="btn ghost sm" id="cp">${t("copy_link")}</button>
+        <a class="btn ok sm" id="wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(t("wa_text", { name: ev.name }) + "\n" + link)}">${t("share_wa")}</a>
+        <button class="btn sm" id="png">${t("dl_qr")}</button>
+        <button class="btn ghost sm" id="pr">${t("print")}</button>
+      </div>`;
+    drawQrCanvas($("#qr"), link, 10);
+    $("#cp").onclick = async () => { try { await navigator.clipboard.writeText(link); toast(t("copied")); } catch { selectText($("#lnk")); } };
+    $("#png").onclick = () => posterPNG(ev, link);
+    $("#pr").onclick = () => window.print();
+  }
+
+  function drawGallery(el) {
+    const withPhotos = data.guests.filter((g) => g.photos.length);
+    const flat = []; data.guests.forEach((g) => g.photos.forEach((p) => flat.push({ ...p, guest: g.name })));
+    el.innerHTML = `
+      <div class="row wrap noprint" style="margin-bottom:14px">
+        <button class="btn sm grow" id="zipall" ${flat.length ? "" : "disabled"}>${art("icon", "dl")} ${t("dl_all")}</button>
+        <button class="btn ghost sm" id="rf" aria-label="refresh">↻</button>
+      </div>
+      <div id="zipbar" hidden><div class="bar"><i></i></div><p class="small muted center" id="ziptxt"></p></div>
+      ${withPhotos.length ? withPhotos.map((g) => `
+        <div class="guest-sec">
+          <div class="guest-h"><b>${esc(g.name)}</b><span class="row"><span class="muted small">${t("guest_n", { n: g.photos.length })}</span>
+            <button class="btn ghost sm" data-zip="${g.id}" style="min-height:34px;padding:4px 10px">${t("dl_guest")}</button></span></div>
+          <div class="thumbs">${g.photos.map((p) => `<button class="thumb" data-pid="${p.id}"><img loading="lazy" src="${esc(p.thumb)}" alt=""><span class="n">${p.seq}</span></button>`).join("")}</div>
+        </div>`).join("") : `<div class="empty">${art("cameraArt")}<p>${t("no_photos")}</p></div>`}
+      ${data.guests.filter((g) => !g.photos.length).length ? `<p class="muted small">${t("guests")}: ${data.guests.filter((g) => !g.photos.length).map((g) => esc(g.name)).join(", ")} (0)</p>` : ""}`;
+    $$("[data-pid]", el).forEach((b) => b.onclick = () => viewer(flat, flat.findIndex((p) => p.id === b.dataset.pid), data.event.name));
+    $("#rf").onclick = async () => { await load(); draw(); };
+    $("#zipall").onclick = () => zipPhotos(flat, data.event.name);
+    $$("[data-zip]", el).forEach((b) => b.onclick = () => { const g = data.guests.find((x) => x.id === b.dataset.zip); zipPhotos(g.photos.map((p) => ({ ...p, guest: g.name })), data.event.name + " - " + g.name); });
+  }
+
+  function drawSettings(el) {
+    const ev = data.event;
+    const endPast = new Date(ev.ends_at).getTime() <= Date.now();
+    el.innerHTML = `
+      <h3>${t("status")}: ${t(evStatus(ev))}</h3>
+      <p class="muted small">${t("ends")}: ${fmtDateTime(ev.ends_at)} · ${t("reveal")}: ${ev.reveal === "after" ? t("reveal_after") : t("reveal_instant")} · ${t("shots_each", { n: ev.shots })}</p>
+      ${!ev.ended ? `<button class="btn dark" id="close">${t("close_early")}</button>` : ""}
+      ${ev.closed_at && !endPast ? `<button class="btn ghost" id="reopen">${t("reopen")}</button>` : ""}
+      <label class="lbl">${t("extend")}</label>
+      <div class="row wrap">${[[30, "30 " + t("min")], [60, "1 " + t("hour")], [180, "3 " + t("hour")]].map(([m, l]) => `<button class="btn ghost sm grow" data-ext="${m}">+${l}</button>`).join("")}</div>
+      <label class="lbl" for="addn">${t("add_cams")}</label>
+      <div class="row"><input class="input grow" id="addn" type="number" inputmode="numeric" min="1" max="200" value="10"><button class="btn sm" id="addc">${t("add")}</button></div>
+      <hr class="hr">
+      <button class="btn danger" id="del">${t("delete_ev")}</button>`;
+    const upd = async (body) => {
+      try { const r = await call("update_event", { code, ...body }, { host: true }); data.event = r.event; await load(); draw(); toast("✓"); }
+      catch (e) { toast(errMsg(e), true); }
+    };
+    $("#close")?.addEventListener("click", async () => { if (await confirmDialog(t("close_confirm"))) upd({ close: true }); });
+    $("#reopen")?.addEventListener("click", () => upd({ reopen: true }));
+    $$("[data-ext]", el).forEach((b) => b.onclick = () => upd({ extend_minutes: +b.dataset.ext }));
+    $("#addc").onclick = () => upd({ add_cameras: +$("#addn").value });
+    $("#del").onclick = async () => {
+      const v = await confirmDialog(t("delete_confirm", { code: ev.code }), { input: "", danger: true });
+      if (!v) return;
+      try { await call("delete_event", { code, confirm: v }, { host: true }); toast(t("deleted")); location.hash = "#/events"; }
+      catch (e) { toast(errMsg(e), true); }
+    };
+  }
+
+  draw();
+  const timer = setInterval(async () => { if (tab === "gallery" && !$(".modal") && document.visibilityState === "visible") { try { await load(); draw(); } catch {} } }, 45000);
+  cleanup = () => clearInterval(timer);
+}
+
+function selectText(el) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+
+function drawQrCanvas(canvas, text, scale) {
+  const qr = window.qrcode(0, "M"); qr.addData(text); qr.make();
+  const n = qr.getModuleCount(), m = 2, size = (n + m * 2) * scale;
+  canvas.width = size; canvas.height = size;
+  const ctx = canvas.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, size, size); ctx.fillStyle = "#000";
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) ctx.fillRect((c + m) * scale, (r + m) * scale, scale, scale);
+  return canvas;
+}
+
+async function posterPNG(ev, link) {
+  const P = art("poster");
+  try { await document.fonts.load(`32px ${P.font}`); await document.fonts.load(`900 32px ${P.body}`); } catch {}
+  const W = 1080, H = 1600, c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d");
+  x.fillStyle = P.bg; x.fillRect(0, 0, W, H); x.fillStyle = P.band; x.fillRect(0, H * 0.55, W, H * 0.45);
+  // camera art
+  const img = new Image(); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(art("cameraArt"));
+  await img.decode().catch(() => {});
+  x.imageSmoothingEnabled = false; try { x.drawImage(img, W / 2 - 150, 40, 300, 194); } catch {}
+  x.textAlign = "center"; x.fillStyle = P.ink;
+  x.font = `900 64px ${P.body}, sans-serif`;
+  wrap(x, ev.name, W / 2, 310, W - 120, 72);
+  // card
+  const cw = 680, cx = (W - cw) / 2, cy = 390, ch = cw + 170;
+  x.fillStyle = P.ink; roundRect(x, cx, cy + 12, cw, ch, 36); x.fill();
+  x.fillStyle = P.card; roundRect(x, cx, cy, cw, ch, 36); x.fill(); x.lineWidth = 8; x.strokeStyle = P.ink; x.stroke();
+  const q = drawQrCanvas(document.createElement("canvas"), link, 16);
+  x.drawImage(q, cx + 40, cy + 40, cw - 80, cw - 80);
+  x.fillStyle = P.ink; x.font = `48px ${P.font}, monospace`; x.fillText(ev.code, W / 2, cy + cw + 30);
+  x.font = `800 30px ${P.body}, sans-serif`; x.fillText(link.replace(/^https?:\/\//, ""), W / 2, cy + cw + 100);
+  x.fillStyle = P.accent; roundRect(x, 120, H - 230, W - 240, 120, 24); x.fill(); x.strokeStyle = P.ink; x.stroke();
+  x.fillStyle = P.ink; x.font = `900 50px ${P.body}, sans-serif`; x.fillText(t("scan_me"), W / 2, H - 152);
+  c.toBlob((b) => saveBlob(b, `SnapQuest-${ev.code}.png`), "image/png");
+}
+function roundRect(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
+function wrap(x, text, cx, y, maxW, lh) {
+  const words = String(text).split(" "); let line = ""; const lines = [];
+  for (const w of words) { const tst = line ? line + " " + w : w; if (x.measureText(tst).width > maxW && line) { lines.push(line); line = w; } else line = tst; }
+  lines.push(line); lines.slice(0, 2).forEach((l, i) => x.fillText(l, cx, y + i * lh - (lines.length > 1 ? lh / 2 : 0)));
+}
+async function saveBlob(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  if (isTouch() && navigator.canShare?.({ files: [file] }) && blob.size < 30e6) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || "photo";
+
+function viewer(list, idx, title) {
+  if (idx < 0) return;
+  const m = document.createElement("div"); m.className = "modal"; document.body.appendChild(m);
+  const show = () => {
+    const p = list[idx];
+    m.innerHTML = `
+      <div class="mbar"><div class="t">${esc(p.guest || title)} · #${p.seq}</div>
+        <div class="row"><button class="btn sm" id="vdl">${art("icon", "dl")}</button><button class="btn ghost sm" id="vx" aria-label="close">✕</button></div></div>
+      <div class="mimg"><img src="${esc(p.url)}" alt=""></div>
+      <div class="mnav"><button class="btn ghost" id="vp" ${idx ? "" : "disabled"}>${t("prev")}</button><button class="btn ghost" id="vn" ${idx < list.length - 1 ? "" : "disabled"}>${t("next")}</button></div>`;
+    $("#vx", m).onclick = () => m.remove();
+    $("#vp", m).onclick = () => { idx--; show(); };
+    $("#vn", m).onclick = () => { idx++; show(); };
+    $("#vdl", m).onclick = async () => { const b = await fetch(p.url).then((r) => r.blob()); saveBlob(b, `${safeName(p.guest || title)}-${String(p.seq).padStart(2, "0")}.jpg`); };
+    let sx = null; const im = $(".mimg", m);
+    im.addEventListener("touchstart", (e) => (sx = e.touches[0].clientX), { passive: true });
+    im.addEventListener("touchend", (e) => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; if (dx > 60 && idx) { idx--; show(); } else if (dx < -60 && idx < list.length - 1) { idx++; show(); } sx = null; });
+  };
+  show();
+}
+
+async function loadScript(src) {
+  if ([...document.scripts].some((s) => s.src.endsWith(src))) return;
+  await new Promise((r, j) => { const s = document.createElement("script"); s.src = src; s.onload = r; s.onerror = j; document.head.appendChild(s); });
+}
+async function zipPhotos(list, name) {
+  if (!list.length) return;
+  await loadScript("vendor/jszip.min.js");
+  const bar = $("#zipbar"), txt = $("#ziptxt"); if (bar) bar.hidden = false;
+  const zip = new window.JSZip(); let done = 0;
+  const upd = () => { if (bar) { $("i", bar).style.width = (100 * done / list.length) + "%"; txt.textContent = t("zipping", { n: done, t: list.length }); } };
+  upd();
+  const q = [...list];
+  const worker = async () => { while (q.length) { const p = q.shift(); try { const b = await fetch(p.url).then((r) => r.blob()); zip.file(`${safeName(p.guest)}/${String(p.seq).padStart(2, "0")}.jpg`, b); } catch {} done++; upd(); } };
+  await Promise.all([1, 2, 3, 4].map(worker));
+  const blob = await zip.generateAsync({ type: "blob", compression: "STORE" });
+  if (bar) bar.hidden = true;
+  saveBlob(blob, safeName(name) + ".zip");
+}
+
+// ---------- guest: event page / join ----------
+async function viewGuestEvent(code) {
+  code = String(code || "").toUpperCase();
+  if (guestToken(code)) { location.hash = `#/e/${code}/cam`; return; }
+  render(shell({ body: spinner() }));
+  let ev;
+  try { ev = (await call("event_public", { code })).event; }
+  catch (e) { render(shell({ back: "#/", body: `<div class="card"><div class="err-box">${errMsg(e)}</div><a class="btn ghost" href="#/">OK</a></div>` })); return; }
+  applyTheme(ev.theme);
+  const blocked = ev.ended ? t("ev_over") : ev.cameras_left <= 0 ? t("no_cams") : "";
+  render(shell({ body: `
+    <section class="card">
+      <p class="muted" style="margin:0 0 4px">${t("welcome")}</p>
+      <h1 style="overflow-wrap:anywhere">${esc(ev.name)}</h1>
+      <p class="muted small">${fmtDate(ev.event_date)} · ${t("ends")} ${fmtTime(ev.ends_at)}</p>
+      <div class="row wrap" style="margin-bottom:6px"><span class="pill">${t("cams_avail", { n: ev.cameras_left })}</span><span class="pill">${t("shots_each", { n: ev.shots })}</span></div>
+      <p class="small">${ev.reveal === "after" ? t("reveal_note_after", { time: fmtDateTime(ev.reveal_at) }) : t("reveal_note_instant")}</p>
+      ${blocked ? `<div class="err-box">${blocked}</div>` : `
+      <form id="f-join">
+        <label class="lbl" for="gn">${t("your_name")}</label>
+        <input class="input" id="gn" required maxlength="40" autocomplete="name" placeholder="${t("your_name_ph")}">
+        <div id="j-err"></div><div style="height:16px"></div>
+        <button class="btn" id="j-go">${t("get_camera")}</button>
+      </form>`}
+      <p class="center" style="margin:12px 0 0"><a class="linkbtn small" href="#/recover/${code}">${t("have_recovery")}</a></p>
+    </section>` }));
+  $("#f-join")?.addEventListener("submit", async (e) => {
+    e.preventDefault(); const b = $("#j-go"); b.disabled = true;
+    try {
+      const r = await call("join", { code, name: $("#gn").value });
+      setGuestToken(code, r.gt); localStorage.setItem("sq_rc_" + code, r.recovery_code);
+      location.hash = `#/e/${code}/cam`;
+    } catch (err) { $("#j-err").innerHTML = `<div class="err-box">${errMsg(err)}</div>`; b.disabled = false; }
+  });
+}
+
+async function viewRecover(code) {
+  render(shell({ hero: "small", back: code ? `#/e/${code}` : "#/", body: `
+    <section class="card">
+      <h1>${t("recover_title")}</h1>
+      <p class="muted small">${t("recovery_note")}</p>
+      <form id="f-rc">
+        <label class="lbl" for="rcode">${t("event_code")}</label>
+        <input class="input code" id="rcode" required maxlength="8" value="${esc(code)}" autocapitalize="characters" autocomplete="off">
+        <label class="lbl" for="rrc">${t("recovery_code")}</label>
+        <input class="input code" id="rrc" required maxlength="12" placeholder="XXXX-XXXX" autocapitalize="characters" autocomplete="off">
+        <div id="r-err"></div><div style="height:16px"></div>
+        <button class="btn" id="r-go">${t("recover_btn")}</button>
+      </form>
+    </section>` }));
+  $("#f-rc").addEventListener("submit", async (e) => {
+    e.preventDefault(); const b = $("#r-go"); b.disabled = true;
+    const c = $("#rcode").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    try {
+      const r = await call("recover", { code: c, recovery_code: $("#rrc").value });
+      setGuestToken(c, r.gt); location.hash = `#/e/${c}/cam`;
+    } catch (err) { $("#r-err").innerHTML = `<div class="err-box">${errMsg(err)}</div>`; b.disabled = false; }
+  });
+}
+
+async function guestState(code) {
+  const gt = guestToken(code);
+  if (!gt) { location.hash = `#/e/${code}`; return null; }
+  try { return await call("guest_me", { gt }); }
+  catch (e) {
+    if (e.code === "guest_session_invalid") { clearGuestToken(code); location.hash = `#/e/${code}`; return null; }
+    throw e;
+  }
+}
+const fmtRc = (rc) => String(rc || "").replace(/^(.{4})(.{4})$/, "$1-$2");
+
+// ---------- guest: camera ----------
+async function viewCamera(code) {
+  code = String(code || "").toUpperCase();
+  app.innerHTML = `<div class="cam"><div class="spinner"></div></div>`;
+  const st = await guestState(code); if (!st) return;
+  applyTheme(st.event.theme);
+  let serverLeft = st.guest.shots_left;
+  const unreserved = async () => (await pending(code)).filter((i) => !i.photo_id).length;
+  let left = serverLeft - (await unreserved());
+  const touch = isTouch();
+  app.innerHTML = `
+    <div class="cam">
+      <div class="cam-top">
+        <div class="ev"><b>${esc(st.event.name)}</b><span>${esc(st.guest.name)}</span></div>
+        <div class="counter" aria-live="polite"><b id="cnt">${String(Math.max(0, left)).padStart(2, "0")}</b><span>${t("shots_left")}</span></div>
+      </div>
+      <div class="viewfinder">
+        <video id="vid" playsinline muted autoplay></video>
+        <div class="vf-corners"><i></i><i></i><i></i><i></i></div>
+        <div class="flashfx" id="fx"></div>
+        <div class="cam-q" id="qstat" hidden></div>
+        <div class="msg" id="vmsg" hidden></div>
+      </div>
+      <input type="file" id="native" accept="image/*" capture="environment" hidden>
+      <div class="cam-deck">
+        ${art("cameraDeckLabel", st.event.shots)}
+        <div class="side">
+          <a class="cbtn" href="#/e/${code}/roll" aria-label="${t("roll")}">${art("icon", "roll")}</a>
+          <button class="cbtn" id="flash" aria-label="${t("flash")}" hidden>${art("icon", "flash")}</button>
+        </div>
+        <button class="shutter" id="shoot" aria-label="Shutter"></button>
+        <div class="side r"><button class="cbtn" id="flip" aria-label="${t("flip")}" hidden>${art("icon", "flip")}</button></div>
+      </div>
+    </div>`;
+  const cam = new Camera($("#vid"));
+  const shoot = $("#shoot"), vmsg = $("#vmsg");
+  let mode = "live", busy = false, alive = true;
+  const setCount = () => { $("#cnt").textContent = String(Math.max(0, left)).padStart(2, "0"); shoot.disabled = left <= 0 || st.event.ended; };
+  const showMsg = (html) => { vmsg.hidden = false; vmsg.innerHTML = html; };
+  const updQ = async (extra) => {
+    const n = (await pending(code)).length; const q = $("#qstat"); if (!q) return;
+    if (n) { q.hidden = false; q.textContent = navigator.onLine ? t("uploading", { n }) : t("offline_q", { n }); }
+    else { q.hidden = !extra; q.textContent = extra || ""; }
+  };
+  const doFlush = () => flush(code, (ev) => {
+    if (ev.type === "reserved") serverLeft = ev.shots_left;
+    if (ev.type === "dropped") toast(errMsg(ev.code), true);
+    updQ();
+  }).then(() => updQ());
+
+  if (st.event.ended) { showMsg(`<p>${t("ev_closed_cam")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`); setCount(); return; }
+  if (left <= 0) { showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`); }
+  setCount();
+
+  async function startLive(facing) {
+    vmsg.hidden = true;
+    try {
+      if (!Camera.supported()) throw new Error("unsupported");
+      await cam.start(facing);
+      if (!alive) { cam.stop(); return; }
+      mode = "live";
+      $("#flash").hidden = !cam.hasTorch;
+      $("#flip").hidden = !(await cam.hasMultiple());
+      if (left <= 0) showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`);
+    } catch (e) {
+      mode = touch ? "native" : "none";
+      showMsg(`<p><b>${t("cam_denied")}</b></p><p class="small">${touch ? t("cam_allow") : t("cam_desktop")}</p>
+        ${touch ? `<button class="btn" id="nat">${t("cam_native")}</button>` : ""}
+        ${Camera.supported() ? `<button class="btn ghost" id="retry">${t("cam_retry")}</button>` : ""}`);
+      $("#retry")?.addEventListener("click", () => startLive(cam.facing));
+      $("#nat")?.addEventListener("click", () => $("#native").click());
+    }
+  }
+  let flashOn = false;
+  $("#flash").onclick = () => { flashOn = !flashOn; $("#flash").classList.toggle("on", flashOn); };
+  $("#flip").onclick = () => startLive(cam.facing === "environment" ? "user" : "environment");
+
+  async function took(blobs) {
+    left -= 1; setCount();
+    await enqueue(code, blobs.full, blobs.thumb);
+    updQ(); doFlush();
+    if (left <= 0) setTimeout(() => showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`), 600);
+  }
+  shoot.onclick = async () => {
+    if (busy || left <= 0) return;
+    if (mode === "native") { $("#native").click(); return; }
+    if (mode !== "live") return;
+    busy = true; shoot.disabled = true;
+    try {
+      if (flashOn && cam.hasTorch) { await cam.setTorch(true); await new Promise((r) => setTimeout(r, 350)); }
+      const blobs = await cam.capture();
+      if (flashOn) cam.setTorch(false);
+      click(); const fx = $("#fx"); fx.classList.remove("go"); void fx.offsetWidth; fx.classList.add("go");
+      await took(blobs);
+    } catch (e) { toast(t("err_generic"), true); }
+    finally { setTimeout(() => { busy = false; setCount(); }, 700); }
+  };
+  $("#native").addEventListener("change", async (e) => {
+    const f = e.target.files?.[0]; e.target.value = "";
+    if (!f || left <= 0) return;
+    try { click(); await took(await fromFile(f)); } catch (err) { toast(errMsg(err.message), true, 4000); }
+  });
+
+  const online = () => doFlush();
+  window.addEventListener("online", online);
+  const vis = () => { if (document.visibilityState === "visible" && mode === "live" && !cam.stream?.active) startLive(cam.facing); };
+  document.addEventListener("visibilitychange", vis);
+  const tick = setInterval(doFlush, 15000);
+  cleanup = () => { alive = false; cam.stop(); window.removeEventListener("online", online); document.removeEventListener("visibilitychange", vis); clearInterval(tick); };
+  startLive("environment");
+  doFlush(); updQ();
+}
+
+// ---------- guest: my roll ----------
+async function viewRoll(code) {
+  code = String(code || "").toUpperCase();
+  render(shell({ hero: "small", body: spinner() }));
+  const st = await guestState(code); if (!st) return;
+  applyTheme(st.event.theme);
+  const q = await pending(code);
+  const ev = st.event;
+  const done = st.photos.filter((p) => p.status === "done");
+  const list = done.filter((p) => p.url).map((p) => ({ ...p, guest: st.guest.name }));
+  let grid;
+  if (!done.length && !q.length) grid = `<div class="empty">${art("cameraArt")}<p>${t("empty_roll")}</p></div>`;
+  else if (ev.developed) grid = `<div class="thumbs">${list.map((p) => `<button class="thumb" data-pid="${p.id}"><img loading="lazy" src="${esc(p.thumb)}" alt=""><span class="n">${p.seq}</span></button>`).join("")}
+      ${q.map(() => `<div class="thumb pending">${t("uploading", { n: "" })}</div>`).join("")}</div>`;
+  else grid = `<div class="ok-box center"><b>${t("developing")}</b><p class="small" style="margin:6px 0 0">${t("develop_at", { time: fmtDateTime(ev.reveal_at) })}</p></div>
+      <div class="thumbs">${done.map((p) => `<div class="thumb dev">${art("developingArt")}<span class="n">${p.seq}</span></div>`).join("")}
+      ${q.map(() => `<div class="thumb pending">${t("uploading", { n: "" })}</div>`).join("")}</div>`;
+  render(shell({ hero: "small", body: `
+    <section class="card">
+      <div class="row"><h1 class="grow" style="margin:0">${t("my_roll")}</h1><span class="pill">${st.guest.shots_used}/${ev.shots} ${t("taken")}</span></div>
+      <p class="muted small" style="margin:6px 0 14px">${esc(ev.name)} · ${esc(st.guest.name)}</p>
+      ${grid}
+      <p class="muted small" style="margin-top:12px">${t("only_yours")}</p>
+      ${!ev.ended && st.guest.shots_left > 0 ? `<a class="btn" href="#/e/${code}/cam">${t("back_cam")}</a>` : ""}
+    </section>
+    <section class="card">
+      <h3>${t("recovery_title")}</h3>
+      <div class="recov" id="rc">${fmtRc(st.guest.recovery_code)}</div>
+      <p class="muted small" style="margin:0">${t("recovery_note")} ${t("event_code")}: <b class="pixel" style="font-size:12px">${ev.code}</b></p>
+    </section>` }));
+  $$("[data-pid]").forEach((b) => b.onclick = () => viewer(list, list.findIndex((p) => p.id === b.dataset.pid), ev.name));
+  if (!ev.developed) {
+    const ms = new Date(ev.reveal_at).getTime() - Date.now();
+    if (ms > 0 && ms < 864e5) { const tm = setTimeout(() => route(), ms + 1500); cleanup = () => clearTimeout(tm); }
+  }
+}
+
+// ---------- boot ----------
+async function boot() {
+  const u = new URL(location.href);
+  const e = u.searchParams.get("e");
+  if (u.searchParams.has("code") || u.searchParams.has("error")) {
+    // returning from Google OAuth (PKCE): supabase-js exchanges ?code= itself
+    try { await sb.auth.getSession(); } catch {}
+    history.replaceState(null, "", u.pathname + "#/events");
+  } else if (e) {
+    history.replaceState(null, "", u.pathname + "#/e/" + e.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+  }
+  window.addEventListener("hashchange", route);
+  window.addEventListener("beforeinstallprompt", (ev) => { ev.preventDefault(); deferredInstall = ev; if (!location.hash || location.hash === "#/") route(); });
+  route();
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+boot();

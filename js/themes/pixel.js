@@ -1,0 +1,153 @@
+// THEME ART: pixel. Every function returns an SVG/HTML string.
+// A new theme exports the same function names (see js/theme.js for the list).
+
+const K = "#17172b";
+let uid = 0;
+
+// --- tiny pixel-art helpers: draw on a unit grid with crisp rects ---
+function canvas(w, h, cls = "") {
+  const parts = [];
+  const api = {
+    r(x, y, ww, hh, c) { parts.push(`<rect x="${x}" y="${y}" width="${ww}" height="${hh}" fill="${c}"/>`); return api; },
+    circle(cx, cy, rad, c) { // rasterised filled circle
+      for (let y = Math.floor(cy - rad); y <= Math.ceil(cy + rad); y++) {
+        let run = null;
+        for (let x = Math.floor(cx - rad); x <= Math.ceil(cx + rad) + 1; x++) {
+          const inside = (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= rad * rad;
+          if (inside && run === null) run = x;
+          if (!inside && run !== null) { api.r(run, y, x - run, 1, c); run = null; }
+        }
+      }
+      return api;
+    },
+    raw(s) { parts.push(s); return api; },
+    svg(extra = "") {
+      return `<svg class="${cls}" viewBox="0 0 ${w} ${h}" ${extra} shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${parts.join("")}</svg>`;
+    },
+  };
+  return api;
+}
+
+// --- the disposable camera (hero, icons, empty states) ---
+export function cameraArt(cls = "") {
+  const c = canvas(48, 31, cls);
+  // shadow
+  c.r(4, 29, 42, 2, "rgba(0,0,0,.25)");
+  // top parts: film wheel, counter window, shutter
+  c.r(5, 3, 10, 4, K).r(6, 4, 8, 3, "#5a5a72");
+  for (let i = 0; i < 4; i++) c.r(7 + i * 2, 4, 1, 3, "#3a3a50");
+  c.r(18, 4, 7, 3, K).r(19, 5, 5, 2, "#0d0d18").r(20, 5, 1, 1, "#ff6b5b").r(22, 5, 1, 1, "#ff6b5b");
+  c.r(33, 3, 9, 4, K).r(34, 4, 7, 3, "#e8453c").r(34, 4, 7, 1, "#ff8a7a");
+  // body outline + colour bands
+  c.r(2, 6, 44, 23, K);
+  c.r(3, 7, 42, 9, "#ffd93b").r(3, 7, 42, 1, "#fff2a8").r(3, 15, 42, 1, "#e0b21f");
+  c.r(3, 16, 42, 12, "#2a2a40").r(3, 27, 42, 1, "#1d1d2e");
+  c.r(3, 22, 42, 2, "#e8453c").r(3, 22, 42, 1, "#ff8a7a");
+  // viewfinder
+  c.r(6, 9, 9, 6, K).r(7, 10, 7, 4, "#8fc1ff").r(7, 10, 2, 1, "#fff").r(7, 11, 1, 1, "#fff").r(11, 12, 3, 2, "#5b8fd9");
+  // flash panel
+  c.r(31, 8, 12, 7, K).r(32, 9, 10, 5, "#f4f4f8");
+  for (let i = 0; i < 5; i++) c.r(32 + i * 2, 9, 1, 5, "#c9c9d6");
+  c.r(32, 9, 10, 1, "#fff");
+  // lens
+  c.circle(24, 18.5, 9, K).circle(24, 18.5, 7.6, "#9b9bb0").circle(24, 18.5, 6, "#3a3a50")
+   .circle(24, 18.5, 4.5, "#1f4e9c").circle(24, 18.5, 2.8, "#3a7bd5").r(21, 15, 2, 2, "#fff").r(23, 15, 1, 1, "#cfe3ff");
+  // label dots ("SNAP")
+  for (const x of [36, 38, 40, 42]) c.r(x, 25, 1, 1, "#ffd93b");
+  c.r(5, 25, 7, 1, "#9b9bb0");
+  return c.svg();
+}
+
+// small icon versions used in UI
+export function icon(name) {
+  const c = canvas(16, 16, "pxicon");
+  const W = "currentColor";
+  if (name === "flash") c.r(8, 1, 3, 2, W).r(7, 3, 3, 2, W).r(5, 5, 7, 2, W).r(7, 7, 3, 2, W).r(6, 9, 3, 2, W).r(5, 11, 3, 2, W).r(5, 13, 2, 2, W);
+  else if (name === "flip") c.r(3, 3, 9, 2, W).r(10, 1, 2, 6, W).r(12, 2, 1, 4, W).r(4, 11, 9, 2, W).r(4, 9, 2, 6, W).r(3, 10, 1, 4, W).r(1, 5, 2, 4, W).r(13, 7, 2, 4, W);
+  else if (name === "roll") c.r(2, 3, 9, 10, W).r(4, 5, 5, 6, "rgba(0,0,0,.6)").r(11, 5, 4, 2, W).r(11, 9, 4, 2, W).r(5, 6, 1, 1, W);
+  else if (name === "back") c.r(2, 7, 12, 2, W).r(4, 5, 2, 2, W).r(6, 3, 2, 2, W).r(4, 9, 2, 2, W).r(6, 11, 2, 2, W);
+  else if (name === "dl") c.r(7, 1, 2, 9, W).r(4, 7, 2, 2, W).r(10, 7, 2, 2, W).r(5, 8, 6, 2, W).r(6, 10, 4, 1, W).r(2, 13, 12, 2, W);
+  else if (name === "close") for (let i = 0; i < 12; i++) { c.r(2 + i, 2 + i, 2, 2, W); c.r(12 - i, 2 + i, 2, 2, W); }
+  return c.svg();
+}
+
+export function googleIcon() {
+  const c = canvas(12, 12, "g-logo");
+  const B = "#4285F4", R = "#EA4335", Y = "#FBBC05", G = "#34A853";
+  c.r(4, 1, 4, 1, R).r(2, 2, 2, 1, R).r(8, 2, 2, 1, R).r(1, 3, 2, 2, R).r(9, 3, 1, 1, R)
+   .r(1, 5, 1, 2, Y).r(2, 5, 1, 2, Y).r(1, 7, 2, 2, G).r(2, 9, 2, 1, G).r(4, 10, 4, 1, G).r(8, 9, 2, 1, G)
+   .r(6, 5, 5, 2, B).r(9, 7, 2, 2, B);
+  return c.svg();
+}
+
+// developing film (shown on guest roll before reveal)
+export function developingArt() {
+  const c = canvas(24, 24, "dev-art");
+  c.r(3, 2, 18, 20, "#2a2a40").r(4, 3, 16, 18, "#6b4a2b").r(5, 4, 14, 16, "#8a5a32").r(7, 6, 10, 8, "#b06a3a")
+   .r(9, 8, 6, 4, "#d88b4c").r(5, 16, 3, 2, "#ffd93b").r(9, 16, 3, 2, "#ffd93b").r(13, 16, 3, 2, "#ffd93b");
+  return c.svg();
+}
+
+// header scene: sky, sun, clouds, Mount Kinabalu, palms, bushes
+export function heroScene() {
+  const W = 160, H = 100;
+  const c = canvas(W, H, "scene");
+  const id = "sq" + (++uid);
+  // sky bands
+  const bands = ["#6fc0f0", "#7cc7f2", "#8ccef4", "#9bd6f7", "#acdef9", "#bfe6fb"];
+  bands.forEach((b, i) => c.r(0, i * 11, W, 12, b));
+  // sun
+  c.circle(18, 14, 8, "#ffb84a").circle(18, 14, 7, "#ffd93b").r(14, 9, 3, 2, "#fff2a8");
+  // clouds
+  const cloud = (x, y, s) => { c.r(x + 2 * s, y, 6 * s, 2 * s, "#fff").r(x, y + 2 * s, 12 * s, 3 * s, "#fff").r(x, y + 5 * s, 12 * s, 1 * s, "#d6ecfa"); };
+  cloud(118, 8, 2); cloud(8, 34, 1.5); cloud(132, 40, 1.5); cloud(70, 20, 1);
+  // Mount Kinabalu (jagged granite summit)
+  const peak = [];
+  for (let x = 0; x < W; x++) {
+    let h = 30 + 10 * Math.sin(x / 17) + 4 * Math.sin(x / 5);
+    const d = Math.abs(x - 98);
+    if (d < 46) h = Math.max(h, 74 - d * 1.05 + (x % 7 < 3 ? 4 : 0) + (x % 11 === 0 ? 5 : 0) - (x > 104 && x < 110 ? 6 : 0));
+    peak.push(Math.round(h));
+  }
+  peak.forEach((h, x) => {
+    c.r(x, H - h, 1, h, "#6c7fa8");
+    c.r(x, H - h, 1, 2, "#a3b2d6");
+    if (h > 60) c.r(x, H - h + 2, 1, 3, "#8fa0c6");
+  });
+  // far hills
+  for (let x = 0; x < W; x++) {
+    const h = Math.round(22 + 6 * Math.sin(x / 9 + 1) + 3 * Math.sin(x / 3.3));
+    c.r(x, H - h, 1, h, "#3f9a52");
+    c.r(x, H - h, 1, 1, "#6cc46a");
+  }
+  // palm trees
+  const palm = (x, y, flip) => {
+    const s = flip ? -1 : 1;
+    for (let i = 0; i < 26; i++) c.r(x + Math.round(s * i * 0.18), y + i, 3, 1, i % 4 === 0 ? "#6b3e1f" : "#8b5a2b");
+    const leaf = (dx, dy, len) => { for (let i = 0; i < len; i++) c.r(x + 1 + dx * i, y - 1 + Math.round(dy * i + i * i * 0.05), 3, 2, i % 3 ? "#2e8b3e" : "#46b04f"); };
+    leaf(1, -0.4, 11); leaf(-1, -0.4, 11); leaf(1.2, 0.3, 10); leaf(-1.2, 0.3, 10); leaf(0.4, -0.9, 6);
+  };
+  palm(10, 52, false); palm(148, 56, true);
+  // bushes row
+  for (let x = -4; x < W; x += 9) { c.circle(x + 4, H - 14, 6, "#2e8b3e"); c.circle(x + 3, H - 15, 4, "#46b04f"); c.r(x + 2, H - 18, 2, 1, "#8be07f"); }
+  c.r(0, H - 12, W, 12, "#2e8b3e");
+  // fence / rail
+  c.r(0, H - 9, W, 2, "#c9ccd8").r(0, H - 7, W, 1, K);
+  for (let x = 4; x < W; x += 18) c.r(x, H - 12, 2, 6, "#c9ccd8").r(x, H - 12, 2, 1, "#fff");
+  c.r(0, H - 6, W, 6, "#6b6f86");
+  return c.svg(`preserveAspectRatio="xMidYMax slice" id="${id}"`);
+}
+
+// label printed on the camera body (camera screen)
+export function cameraDeckLabel(shots) {
+  return `<div class="deck-label"><span>SNAPQUEST</span><b>${shots} EXP</b><span>ISO 400</span></div>`;
+}
+
+export function logo(a = "Snap", b = "Quest") {
+  return `<a class="logo" href="#/"><span class="a">${a}</span><span class="b">${b}</span></a>`;
+}
+
+// colours used when drawing the printable QR poster (canvas, so no CSS vars)
+export const poster = {
+  bg: "#6fc0f0", band: "#bfe6fb", card: "#fdfbf4", ink: K, accent: "#ffd93b", font: "SQPixel", body: "SQBody",
+};

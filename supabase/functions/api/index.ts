@@ -1,0 +1,340 @@
+// SnapQuest API (Supabase Edge Function "api", verify_jwt = false; auth is checked here).
+// Host actions: require a Supabase Auth access token (Authorization: Bearer <jwt>) and
+//               ownership of the event (events.owner_id = user.id).
+// Guest actions: require a guest session token (body.gt), stored hashed in the DB.
+import postgres from "npm:postgres@3.4.5";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 3 });
+const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+  auth: { persistSession: false, autoRefreshToken: false },
+});
+const BUCKET = "photos";
+const URL_TTL = 3600; // signed view URLs live 1 hour
+const MAX_BYTES = 4 * 1024 * 1024;
+const CODE_ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, content-type, apikey, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+class HttpErr extends Error { constructor(public status: number, public code: string) { super(code); } }
+const fail = (status: number, code: string) => { throw new HttpErr(status, code); };
+const json = (b: unknown, status = 200) =>
+  new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+function randCode(n: number) {
+  const b = crypto.getRandomValues(new Uint8Array(n));
+  return Array.from(b, (x) => CODE_ALPHA[x % 32]).join("");
+}
+function randToken() {
+  const b = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...b)).replace(/[+/=]/g, (c) => ({ "+": "-", "/": "_", "=": "" }[c]!));
+}
+async function sha(s: string) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(d), (x) => x.toString(16).padStart(2, "0")).join("");
+}
+const clean = (s: unknown, max: number) =>
+  String(s ?? "").replace(/[\u0000-\u001f\u007f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, max);
+const normCode = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+async function rateLimit(key: string, max: number, windowSec: number) {
+  const [{ n }] = await sql`select count(*)::int n from eventcam.attempts where key = ${key} and at > now() - make_interval(secs => ${windowSec})`;
+  if (n >= max) fail(429, "rate_limited");
+  await sql`insert into eventcam.attempts(key) values (${key})`;
+  if (Math.random() < 0.02) await sql`delete from eventcam.attempts where at < now() - interval '1 day'`;
+}
+
+function eventState(e: any) {
+  const now = Date.now();
+  const end = new Date(e.ends_at).getTime();
+  const closed = e.closed_at ? new Date(e.closed_at).getTime() : null;
+  const ended = closed !== null || now >= end;
+  const revealAt = closed !== null ? Math.min(closed, end) : end;
+  return { ended, revealAt: new Date(revealAt).toISOString(), developed: e.reveal === "instant" || now >= revealAt };
+}
+function publicEvent(e: any, used: number) {
+  const s = eventState(e);
+  return {
+    code: e.code, name: e.name,
+    event_date: e.event_date instanceof Date ? e.event_date.toISOString().slice(0, 10) : String(e.event_date).slice(0, 10), ends_at: e.ends_at, closed_at: e.closed_at,
+    cameras: e.cameras, cameras_used: used, cameras_left: Math.max(0, e.cameras - used),
+    shots: e.shots, reveal: e.reveal, theme: e.theme, ended: s.ended, reveal_at: s.revealAt, developed: s.developed,
+  };
+}
+
+async function signMany(paths: string[]) {
+  const out: Record<string, string> = {};
+  for (let i = 0; i < paths.length; i += 500) {
+    const chunk = paths.slice(i, i + 500);
+    if (!chunk.length) continue;
+    const { data, error } = await sb.storage.from(BUCKET).createSignedUrls(chunk, URL_TTL);
+    if (error) throw error;
+    for (const d of data ?? []) if (d.signedUrl && d.path) out[d.path] = d.signedUrl;
+  }
+  return out;
+}
+
+// ---------- auth helpers ----------
+async function hostUser(req: Request) {
+  const h = req.headers.get("authorization") ?? "";
+  const jwt = h.startsWith("Bearer ") ? h.slice(7) : "";
+  if (!jwt) fail(401, "login_required");
+  const { data, error } = await sb.auth.getUser(jwt);
+  if (error || !data?.user) fail(401, "login_required");
+  return data.user!;
+}
+async function ownedEvent(userId: string, code: unknown) {
+  const c = normCode(code);
+  const [e] = await sql`select * from eventcam.events where code = ${c}`;
+  // Same answer for "missing" and "not yours", so codes can't be probed.
+  if (!e || e.owner_id !== userId) fail(404, "event_not_found");
+  return e;
+}
+async function guestFromToken(gt: unknown) {
+  const t = String(gt ?? "");
+  if (t.length < 20 || t.length > 100) fail(401, "guest_session_invalid");
+  const [g] = await sql`
+    select g.*, e.code, e.name as event_name, e.event_date, e.ends_at, e.closed_at, e.cameras, e.shots, e.reveal, e.theme, e.id as eid
+    from eventcam.guest_sessions s join eventcam.guests g on g.id = s.guest_id join eventcam.events e on e.id = g.event_id
+    where s.token_hash = ${await sha(t)}`;
+  if (!g) fail(401, "guest_session_invalid");
+  return g;
+}
+
+async function newGuestSession(guestId: string) {
+  const token = randToken();
+  await sql`insert into eventcam.guest_sessions(token_hash, guest_id) values (${await sha(token)}, ${guestId})`;
+  return token;
+}
+
+async function guestView(g: any) {
+  const e = { code: g.code, name: g.event_name, event_date: g.event_date, ends_at: g.ends_at, closed_at: g.closed_at,
+    cameras: g.cameras, shots: g.shots, reveal: g.reveal, theme: g.theme };
+  const [{ used }] = await sql`select count(*)::int used from eventcam.guests where event_id = ${g.eid}`;
+  const ev = publicEvent(e, used);
+  const photos = await sql`select id, seq, status, path, thumb_path, taken_at from eventcam.photos where guest_id = ${g.id} order by seq`;
+  let urls: Record<string, string> = {};
+  if (ev.developed) urls = await signMany(photos.filter((p: any) => p.status === "done").flatMap((p: any) => [p.path, p.thumb_path]));
+  return {
+    event: ev,
+    guest: { name: g.name, recovery_code: g.recovery_code, shots_used: g.shots_used, shots_left: Math.max(0, g.shots - g.shots_used) },
+    photos: photos.map((p: any) => ({
+      id: p.id, seq: p.seq, status: p.status, taken_at: p.taken_at,
+      url: ev.developed && p.status === "done" ? urls[p.path] ?? null : null,
+      thumb: ev.developed && p.status === "done" ? (urls[p.thumb_path] ?? urls[p.path] ?? null) : null,
+    })),
+  };
+}
+
+async function uploadUrls(path: string, thumb: string) {
+  const a = await sb.storage.from(BUCKET).createSignedUploadUrl(path, { upsert: true });
+  const b = await sb.storage.from(BUCKET).createSignedUploadUrl(thumb, { upsert: true });
+  if (a.error || b.error) throw a.error ?? b.error;
+  return { full: { path, token: a.data.token }, thumb: { path: thumb, token: b.data.token } };
+}
+
+// ---------- actions ----------
+const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unknown>> = {
+  // ---- public ----
+  async event_public(b) {
+    const [e] = await sql`select * from eventcam.events where code = ${normCode(b.code)}`;
+    if (!e) fail(404, "event_not_found");
+    const [{ used }] = await sql`select count(*)::int used from eventcam.guests where event_id = ${e.id}`;
+    return { event: publicEvent(e, used) };
+  },
+
+  async join(b, _req, ip) {
+    await rateLimit(`join:${ip}`, 40, 600);
+    const name = clean(b.name, 40);
+    if (!name) fail(400, "name_required");
+    const code = normCode(b.code);
+    return await sql.begin(async (tx: any) => {
+      const [e] = await tx`select * from eventcam.events where code = ${code} for update`;
+      if (!e) fail(404, "event_not_found");
+      if (eventState(e).ended) fail(409, "event_ended");
+      const [{ used }] = await tx`select count(*)::int used from eventcam.guests where event_id = ${e.id}`;
+      if (used >= e.cameras) fail(409, "no_cameras_left");
+      let g: any;
+      for (let i = 0; i < 5 && !g; i++) {
+        const rc = randCode(8);
+        [g] = await tx`insert into eventcam.guests(event_id, name, recovery_code) values (${e.id}, ${name}, ${rc})
+                       on conflict (event_id, recovery_code) do nothing returning id, recovery_code`;
+      }
+      const token = randToken();
+      await tx`insert into eventcam.guest_sessions(token_hash, guest_id) values (${await sha(token)}, ${g.id})`;
+      return { gt: token, recovery_code: g.recovery_code };
+    });
+  },
+
+  async recover(b, _req, ip) {
+    const code = normCode(b.code), rc = normCode(b.recovery_code);
+    await rateLimit(`recover:${ip}`, 10, 900);
+    await rateLimit(`recover-ev:${code}`, 30, 900);
+    const [g] = await sql`select g.id from eventcam.guests g join eventcam.events e on e.id = g.event_id
+                          where e.code = ${code} and g.recovery_code = ${rc}`;
+    if (!g) fail(404, "recovery_not_found");
+    return { gt: await newGuestSession(g.id) };
+  },
+
+  // ---- guest (token) ----
+  async guest_me(b) { return await guestView(await guestFromToken(b.gt)); },
+
+  async shot_start(b) {
+    const g = await guestFromToken(b.gt);
+    await rateLimit(`shot:${g.id}`, 40, 60);
+    const e = { ends_at: g.ends_at, closed_at: g.closed_at, reveal: g.reveal };
+    if (eventState(e).ended) fail(409, "event_ended");
+    const [u] = await sql`update eventcam.guests set shots_used = shots_used + 1
+                          where id = ${g.id} and shots_used < ${g.shots} returning shots_used`;
+    if (!u) fail(409, "no_shots_left");
+    const id = crypto.randomUUID();
+    const base = `${g.eid}/${g.id}/${String(u.shots_used).padStart(3, "0")}-${id}`;
+    let taken = b.taken_at ? new Date(b.taken_at) : new Date();
+    if (isNaN(taken.getTime()) || Math.abs(taken.getTime() - Date.now()) > 864e5) taken = new Date();
+    await sql`insert into eventcam.photos(id, event_id, guest_id, seq, path, thumb_path, taken_at)
+              values (${id}, ${g.eid}, ${g.id}, ${u.shots_used}, ${base + ".jpg"}, ${base + "_t.jpg"}, ${taken})`;
+    return { photo_id: id, seq: u.shots_used, shots_left: g.shots - u.shots_used, upload: await uploadUrls(base + ".jpg", base + "_t.jpg") };
+  },
+
+  async shot_urls(b) { // re-issue upload URLs for a reserved (pending) shot
+    const g = await guestFromToken(b.gt);
+    const [p] = await sql`select * from eventcam.photos where id = ${String(b.photo_id)} and guest_id = ${g.id} and status = 'pending'`;
+    if (!p) fail(404, "photo_not_found");
+    return { photo_id: p.id, upload: await uploadUrls(p.path, p.thumb_path) };
+  },
+
+  async shot_done(b) {
+    const g = await guestFromToken(b.gt);
+    const [p] = await sql`select * from eventcam.photos where id = ${String(b.photo_id)} and guest_id = ${g.id}`;
+    if (!p) fail(404, "photo_not_found");
+    if (p.status === "done") return { ok: true };
+    const [o] = await sql`select (metadata->>'size')::int size, metadata->>'mimetype' mime from storage.objects
+                          where bucket_id = ${BUCKET} and name = ${p.path}`;
+    if (!o) fail(409, "upload_missing");
+    if (o.size > MAX_BYTES || o.mime !== "image/jpeg") {
+      await sb.storage.from(BUCKET).remove([p.path, p.thumb_path]);
+      fail(400, "bad_file");
+    }
+    await sql`update eventcam.photos set status = 'done', bytes = ${o.size}, uploaded_at = now() where id = ${p.id}`;
+    return { ok: true };
+  },
+
+  // ---- host (Supabase Auth JWT) ----
+  async my_events(_b, req) {
+    const u = await hostUser(req);
+    const rows = await sql`
+      select e.*, (select count(*)::int from eventcam.guests g where g.event_id = e.id) used,
+             (select count(*)::int from eventcam.photos p where p.event_id = e.id and p.status = 'done') photos
+      from eventcam.events e where e.owner_id = ${u.id} order by e.ends_at desc limit 500`;
+    return { events: rows.map((e: any) => ({ ...publicEvent(e, e.used), photos: e.photos, created_at: e.created_at })) };
+  },
+
+  async create_event(b, req) {
+    const u = await hostUser(req);
+    await rateLimit(`create:${u.id}`, 30, 3600);
+    const name = clean(b.name, 80);
+    if (!name) fail(400, "name_required");
+    const date = String(b.event_date ?? "");
+    const end = String(b.end_time ?? "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(end)) fail(400, "bad_date");
+    // Times are Malaysia time (UTC+8, no DST). If the end time is not after a start
+    // of the day we keep it on the event date; end_next_day moves it past midnight.
+    const endsAt = new Date(`${date}T${end}:00+08:00`);
+    if (b.end_next_day) endsAt.setUTCDate(endsAt.getUTCDate() + 1);
+    if (isNaN(endsAt.getTime())) fail(400, "bad_date");
+    if (endsAt.getTime() < Date.now() + 5 * 60e3) fail(400, "end_in_past");
+    const cameras = Math.trunc(Number(b.cameras));
+    const shots = Math.trunc(Number(b.shots ?? 24));
+    if (!(cameras >= 1 && cameras <= 200)) fail(400, "bad_cameras");
+    if (!(shots >= 1 && shots <= 100)) fail(400, "bad_shots");
+    const reveal = b.reveal === "instant" ? "instant" : "after";
+    const theme = /^[a-z0-9-]{1,20}$/.test(String(b.theme ?? "")) ? String(b.theme) : "pixel";
+    for (let i = 0; i < 6; i++) {
+      const code = randCode(6);
+      const [e] = await sql`insert into eventcam.events(code, owner_id, name, event_date, ends_at, cameras, shots, reveal, theme)
+        values (${code}, ${u.id}, ${name}, ${date}, ${endsAt.toISOString()}, ${cameras}, ${shots}, ${reveal}, ${theme})
+        on conflict (code) do nothing returning *`;
+      if (e) return { event: publicEvent(e, 0) };
+    }
+    fail(500, "code_collision");
+  },
+
+  async host_event(b, req) {
+    const u = await hostUser(req);
+    const e = await ownedEvent(u.id, b.code);
+    const guests = await sql`select id, name, shots_used, created_at from eventcam.guests where event_id = ${e.id} order by created_at`;
+    const photos = await sql`select id, guest_id, seq, path, thumb_path, taken_at, bytes from eventcam.photos
+                             where event_id = ${e.id} and status = 'done' order by guest_id, seq`;
+    const urls = await signMany(photos.flatMap((p: any) => [p.path, p.thumb_path]));
+    const total = photos.reduce((s: number, p: any) => s + (p.bytes ?? 0), 0);
+    return {
+      event: publicEvent(e, guests.length),
+      stats: { shots_taken: guests.reduce((s: number, g: any) => s + g.shots_used, 0), photos: photos.length, bytes: total },
+      guests: guests.map((g: any) => ({
+        id: g.id, name: g.name, shots_used: g.shots_used,
+        photos: photos.filter((p: any) => p.guest_id === g.id).map((p: any) => ({
+          id: p.id, seq: p.seq, taken_at: p.taken_at, url: urls[p.path] ?? null, thumb: urls[p.thumb_path] ?? urls[p.path] ?? null,
+        })),
+      })),
+    };
+  },
+
+  async update_event(b, req) {
+    const u = await hostUser(req);
+    const e = await ownedEvent(u.id, b.code);
+    if (b.close) {
+      await sql`update eventcam.events set closed_at = now() where id = ${e.id} and closed_at is null`;
+    }
+    if (b.reopen) await sql`update eventcam.events set closed_at = null where id = ${e.id}`;
+    if (b.add_cameras) {
+      const n = Math.trunc(Number(b.add_cameras));
+      if (!(n >= 1 && n <= 200) || e.cameras + n > 500) fail(400, "bad_cameras");
+      await sql`update eventcam.events set cameras = cameras + ${n} where id = ${e.id}`;
+    }
+    if (b.extend_minutes) {
+      const m = Math.trunc(Number(b.extend_minutes));
+      if (!(m >= 1 && m <= 60 * 24 * 7)) fail(400, "bad_date");
+      await sql`update eventcam.events set ends_at = greatest(ends_at, now()) + make_interval(mins => ${m}), closed_at = null where id = ${e.id}`;
+    }
+    if (b.name) {
+      const n = clean(b.name, 80);
+      if (n) await sql`update eventcam.events set name = ${n} where id = ${e.id}`;
+    }
+    const [e2] = await sql`select * from eventcam.events where id = ${e.id}`;
+    const [{ used }] = await sql`select count(*)::int used from eventcam.guests where event_id = ${e.id}`;
+    return { event: publicEvent(e2, used) };
+  },
+
+  async delete_event(b, req) {
+    const u = await hostUser(req);
+    const e = await ownedEvent(u.id, b.code);
+    if (normCode(b.confirm) !== e.code) fail(400, "confirm_mismatch");
+    const objs = await sql`select name from storage.objects where bucket_id = ${BUCKET} and name like ${e.id + "/%"}`;
+    for (let i = 0; i < objs.length; i += 500) {
+      await sb.storage.from(BUCKET).remove(objs.slice(i, i + 500).map((o: any) => o.name));
+    }
+    await sql`delete from eventcam.events where id = ${e.id}`;
+    return { ok: true };
+  },
+};
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  const len = Number(req.headers.get("content-length") ?? 0);
+  if (len > 20000) return json({ error: "too_large" }, 413);
+  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
+  try {
+    const body = await req.json().catch(() => ({}));
+    const fn = actions[String(body?.action)];
+    if (!fn) return json({ error: "unknown_action" }, 400);
+    return json(await fn(body, req, ip));
+  } catch (err) {
+    if (err instanceof HttpErr) return json({ error: err.code }, err.status);
+    console.error(err);
+    return json({ error: "server_error" }, 500);
+  }
+});
