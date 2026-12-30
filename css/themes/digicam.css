@@ -357,3 +357,9 @@
 @media (min-width: 760px) and (min-height: 640px) {
   :root[data-theme="digicam"] .cam { border-left: 1px solid #5f6772; border-right: 1px solid #5f6772; }
 }
+
+/* v1.0.20 auto-delete banners */
+:root[data-theme="digicam"] .purge-box { background: linear-gradient(180deg, #fff6e2, #f6e4bd); border: 1px solid #8a929c; border-left: 6px solid var(--warn); box-shadow: inset 0 1px 0 #fff; }
+:root[data-theme="digicam"] .purge-box.gone { background: var(--card-2, #d5dade); border-left-color: #8a929c; }
+:root[data-theme="digicam"] .purge-left { font-family: var(--font-display); color: #7a4a06; }
+:root[data-theme="digicam"] .purge-note { border: 1px dashed #8a929c; }

@@ -55,12 +55,14 @@ LONG = "Majlis Perkahwinan Muhammad Hafiz bin Abdullah & Nurul Syafiqah binti Is
 WORD = "MajlisHariJadiKe40DatoSeriPanglimaAbdulRahmanSuperpanjang"
 GLONG = "Christopher Alexander Montgomery-Wellington III"
 
-def ev(code, name, ended=False, reveal="after", developed=None, date=today, cams=50, used=12, shots=24, photos=40):
-    ends = NOW - timedelta(hours=2) if ended else NOW + timedelta(hours=6)
+def ev(code, name, ended=False, reveal="after", developed=None, date=today, cams=50, used=12, shots=24, photos=40, purged=False):
+    ends = NOW - timedelta(hours=80 if purged else 2) if ended or purged else NOW + timedelta(hours=6)
+    ended = ended or purged
     dev = ended or reveal == "instant" if developed is None else developed
     return dict(code=code, name=name, event_date=str(date), ends_at=iso(ends), closed_at=iso(ends) if ended else None,
                 cameras=cams, cameras_used=used, cameras_left=max(0, cams - used), shots=shots, reveal=reveal, theme=THEME,
-                ended=ended, reveal_at=iso(ends), developed=dev, photos=photos, created_at=iso(NOW - timedelta(days=3)))
+                ended=ended, reveal_at=iso(ends), developed=dev, photos=0 if purged else photos, created_at=iso(NOW - timedelta(days=3)),
+                purge_at=iso(ends + timedelta(hours=72)), purged=purged, purged_at=iso(ends + timedelta(hours=72, minutes=7)) if purged else None)
 
 EVENTS = [
     ev("LIVE01", LONG, photos=128),
@@ -68,6 +70,7 @@ EVENTS = [
     ev("UPC001", "Hari Keluarga Gereja SIB Piasau Kota Belud", date=today + timedelta(days=9), used=0, photos=0),
     ev("END001", WORD, ended=True, photos=5),
     ev("END002", "Majlis Ujian SnapQuest", ended=True, cams=2, used=2, shots=3, photos=5),
+    ev("PURG01", "Majlis Lama (gambar dipadam) Kampung Piasau", purged=True, photos=31),  # v1.0.20
 ]
 def img(i): return f"https://img.test/p{i % 6}.jpg"
 def guests():
@@ -81,6 +84,8 @@ def guests():
     return out
 GUESTS = guests()
 HOST_EVENT = dict(event={k: v for k, v in EVENTS[0].items() if k != "photos"}, stats=dict(shots_taken=72, photos=72, bytes=9e6), guests=GUESTS)
+HOST_ENDED = dict(event={k: v for k, v in EVENTS[3].items() if k != "photos"}, stats=dict(shots_taken=72, photos=72, bytes=9e6), guests=GUESTS)
+HOST_PURGED = dict(event={k: v for k, v in EVENTS[5].items() if k != "photos"}, stats=dict(shots_taken=31, photos=0, bytes=0), guests=[dict(g, photos=[]) for g in GUESTS])
 HOST_EMPTY = dict(event={k: v for k, v in EVENTS[2].items() if k != "photos"}, stats=dict(shots_taken=0, photos=0, bytes=0), guests=[])
 
 def guest_me(code):
@@ -90,8 +95,11 @@ def guest_me(code):
         g = dict(name=GLONG, recovery_code="ABCD2345", shots_used=9, shots_left=15)
     elif code == "GDONE1":  # developed
         e = ev(code, WORD, ended=True, shots=24)
-        ph = [dict(id=f"q{i}", seq=i + 1, status="done", taken_at=iso(NOW), url=img(i), thumb=img(i)) for i in range(14)]
+        ph = [dict(id=f"q{i}", seq=i + 1, status="done", taken_at=iso(NOW), url=img(i), thumb=img(i), bytes=300000) for i in range(14)]
         g = dict(name="Nurul Syafiqah binti Ismail", recovery_code="WXYZ6789", shots_used=14, shots_left=10)
+    elif code == "GPURG1":  # v1.0.20: photos auto-deleted
+        e = ev(code, WORD, purged=True, shots=24)
+        ph = []; g = dict(name="Aina", recovery_code="PQRS2345", shots_used=14, shots_left=10)
     else:                   # live camera
         e = ev(code, LONG, reveal="after", developed=False, shots=24)
         ph = []; g = dict(name=GLONG, recovery_code="KLMN3456", shots_used=3, shots_left=21)
@@ -101,9 +109,9 @@ def guest_me(code):
 def api_response(body):
     a = body.get("action"); code = str(body.get("code") or "").upper()
     if a == "my_events": return 200, dict(events=EVENTS)
-    if a == "host_event": return 200, (HOST_EMPTY if code == "UPC001" else HOST_EVENT)
+    if a == "host_event": return 200, {"UPC001": HOST_EMPTY, "END001": HOST_ENDED, "PURG01": HOST_PURGED}.get(code, HOST_EVENT)
     if a == "event_public":
-        e = ev(code, LONG if code != "FULL01" else "Majlis Penuh", used=12 if code != "FULL01" else 50); e.pop("photos")
+        e = ev(code, LONG if code != "FULL01" else "Majlis Penuh", used=12 if code != "FULL01" else 50, purged=code.startswith("PURG")); e.pop("photos")
         return 200, dict(event=e)
     if a == "delete_photos": ids = body.get("photo_ids") or []; return 200, dict(deleted=len(ids), ids=ids, refunded=len(ids), refund=True)
     if a == "guest_me": return 200, guest_me(str(body.get("code") or "") or "LIVE01")
@@ -224,7 +232,7 @@ def prep(page, auth=True, lang="ms", deny=False, install=None):
         // v1.0.16: the guest install step is skipped on every screen except the install screens (install = forced platform)
         if (install) localStorage.setItem('sqtest_platform', install); else localStorage.setItem('sq_install_skip', '1');
         if (auth) localStorage.setItem('sq_auth', s);
-        for (const c of ['CAM001','GDEV01','GDONE1']) localStorage.setItem('sq_g_' + c, 'tok:' + c);
+        for (const c of ['CAM001','GDEV01','GDONE1','GPURG1']) localStorage.setItem('sq_g_' + c, 'tok:' + c);
         if (deny) localStorage.setItem('sqtest_deny', '1');
         // guests who already opened an event's page remember its theme (recovery page for that code)
         localStorage.setItem('sq_theme_ABC123', theme); }""", [session_json(), auth, lang, deny, THEME, install])
@@ -296,6 +304,16 @@ SCREENS = [
     ("33-install-ios-inapp", lambda p: s_install(p, "ios-inapp")),
     ("34-install-ios-chrome-en", lambda p: s_install(p, "ios-chrome", lang="en")),
     ("35-install-ios-safari-en", lambda p: s_install(p, "ios-safari", lang="en")),
+    # v1.0.20 auto-delete
+    ("36-dash-ended-banner", lambda p: go(p, "#/ev/END001?tab=gallery", "#purgebox .purge-left", wait=1200)),
+    ("37-dash-ended-banner-en", lambda p: go(p, "#/ev/END001?tab=gallery", "#purgebox .purge-left", lang="en", wait=1200)),
+    ("38-dash-purged", lambda p: go(p, "#/ev/PURG01?tab=gallery", "#purgebox.gone")),
+    ("39-dash-ended-settings", lambda p: go(p, "#/ev/END001?tab=settings", "#del")),
+    ("40-roll-save-all", lambda p: go(p, "#/e/GDONE1/roll", "#saveall", auth=False, wait=900)),
+    ("41-roll-save-all-en", lambda p: go(p, "#/e/GDONE1/roll", "#saveall", auth=False, lang="en", wait=900)),
+    ("42-guest-purged-join", lambda p: go(p, "#/e/PURG02", ".purged-card", auth=False)),
+    ("43-guest-purged-roll", lambda p: go(p, "#/e/GPURG1/roll", ".purged-card", auth=False)),
+    ("44-guest-purged-en", lambda p: go(p, "#/e/GPURG1/cam", ".purged-card", auth=False, lang="en")),
 ]
 
 DENY_JS = """try { const pl = localStorage.getItem('sqtest_platform'); if (pl) window.__SQ_INSTALL_PLATFORM = pl; } catch (e) {}

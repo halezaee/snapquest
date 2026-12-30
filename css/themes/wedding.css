@@ -352,3 +352,11 @@
 @media print {
   :root[data-theme="wedding"] .page::before, :root[data-theme="wedding"] .page::after { display: none; }
 }
+
+/* v1.0.20 auto-delete banners */
+:root[data-theme="wedding"] .purge-box { background: #fbf1e1; border: 1px solid var(--gold); border-left: 4px solid var(--warn); box-shadow: inset 0 0 0 3px #fbf1e1, inset 0 0 0 4px var(--gold-l); padding: 14px; }
+:root[data-theme="wedding"] .purge-box.gone { background: var(--card-2); border-left-color: var(--gold); }
+:root[data-theme="wedding"] .purge-box p { font-size: 17px; }
+:root[data-theme="wedding"] .purge-left { font-family: var(--font-body); font-weight: 700; font-size: 17px; color: var(--gold-d); }
+:root[data-theme="wedding"] .purge-note { font-size: 15px; border: 1px dashed var(--gold); }
+:root[data-theme="wedding"] .purged-card h2 { font-family: var(--font-body); }

@@ -49,7 +49,7 @@ function errMsg(e) {
   const map = {
     rate_limited: "err_rate", login_required: "err_login", no_cameras_left: "no_cams", event_ended: "ev_over",
     event_not_found: "ev_not_found", recovery_not_found: "recover_bad", end_in_past: "err_end_past", bad_date: "err_bad_date", bad_color: "err_bad_color",
-    not_fresh: "not_fresh", no_shots_left: "film_done", bad_theme: "err_bad_theme",
+    not_fresh: "not_fresh", no_shots_left: "film_done", bad_theme: "err_bad_theme", event_purged: "err_event_purged",
   };
   return t(map[c] || "err_generic");
 }
@@ -86,6 +86,26 @@ function pill(ev) {
 function evStatus(ev) {
   if (ev.ended) return "ended";
   return ev.event_date > todayMYT() ? "upcoming" : "live";
+}
+// v1.0.20: photos auto-delete 3 days after the event ends (server: purge_at / purged)
+function fmtLeft(ms) {
+  ms = Math.max(0, ms); const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4), sec = Math.floor(ms % 6e4 / 1e3);
+  if (d) return `${d} ${t("u_day")} ${h} ${t("u_hr")}`;
+  if (h) return `${h} ${t("u_hr")} ${m} ${t("u_min")}`;
+  return `${m} ${t("u_min")} ${sec} ${t("u_sec")}`;
+}
+function startCountdowns(root = document) { // every [data-left=iso] shows the time left; returns a stop function
+  const tick = () => $$("[data-left]", root).forEach((el) => { el.textContent = t("purge_left", { t: fmtLeft(new Date(el.dataset.left).getTime() - Date.now()) }); });
+  tick(); const iv = setInterval(tick, 1000); return () => clearInterval(iv);
+}
+function purgedScreen(ev, back = "#/") { // guests: the event's photos are gone
+  render(shell({ hero: "small", back, body: `
+    <section class="card purged-card center">
+      <div class="purged-ic">${art("cameraArt")}</div>
+      <h1 class="ev-name" style="overflow-wrap:anywhere">${esc(ev.name)}</h1>
+      <h2>${t("purged_guest_t")}</h2>
+      <p class="muted">${t("purged_guest_s")}</p>
+    </section>` }));
 }
 function confirmDialog(msg, { input = null, danger = false, note = "", okText = "", icon = "" } = {}) {
   return new Promise((res) => {
@@ -249,7 +269,8 @@ async function viewEvents() {
       <div class="grow">
         <div class="ev-t">${esc(e.name)}</div>
         <div class="ev-s">${fmtDate(e.event_date)}</div>
-        <div class="ev-s">${e.cameras_used}/${e.cameras} ${t("cams_used")} · ${e.photos} ${t("photos")}</div>
+        <div class="ev-s">${e.cameras_used}/${e.cameras} ${t("cams_used")} · ${e.purged ? 0 : e.photos} ${t("photos")}</div>
+        ${e.purged ? `<div class="ev-purge gone">${t("purged_t")}</div>` : e.ended ? `<div class="ev-purge">${t("purge_card", { time: fmtDateTime(e.purge_at) })}</div>` : ""}
         <div class="ev-p">${pill(e)}</div>
       </div>
     </a>`;
@@ -325,6 +346,7 @@ async function viewCreate() {
         <label class="lbl" id="tp-new-l">${t("theme_title")}</label>
         <p class="hint" style="margin-top:0">${t("theme_sub")}</p>
         ${themePickerHTML("tp-new", DEFAULT_THEME)}
+        <p class="purge-note">${t("purge_rule")}</p>
         <div id="c-err"></div>
         <div style="height:18px"></div>
         <button class="btn" id="c-go">${t("create_btn")}</button>
@@ -354,6 +376,7 @@ async function viewCreate() {
 async function viewHost(code, tab) {
   const u = await needHost(); if (!u) return;
   render(shell({ hero: "small", back: "#/events", body: spinner() }));
+  let stopCd = null;
   let data, sel = null; // sel: Set of selected photo ids while the gallery is in select mode
   const load = async () => { data = await call("host_event", { code }, { host: true }); };
   try { await load(); } catch (e) {
@@ -374,6 +397,11 @@ async function viewHost(code, tab) {
           <div class="stat"><b>${data.stats.shots_taken}</b><span>${t("shots_taken")}</span></div>
           <div class="stat"><b>${ev.cameras_left}</b><span>${t("cams_left")}</span></div>
         </div>
+        ${ev.purged ? `<div class="purge-box gone" id="purgebox"><b>${t("purged_t")}</b><p>${t("purged_host", { time: fmtDateTime(ev.purged_at || ev.purge_at) })}</p></div>`
+          : ev.ended ? `<div class="purge-box" id="purgebox" role="status"><p>${t("purge_banner", { time: fmtDateTime(ev.purge_at) })}</p>
+            <div class="purge-row"><span class="purge-left" data-left="${esc(ev.purge_at)}"></span>
+            <button class="btn sm" id="pzip" ${nPhotos ? "" : "disabled"}>${art("icon", "dl")} ${t("purge_zip")}</button></div>
+            <div id="pzipbar" hidden><div class="bar"><i></i></div><p class="small muted center" id="pziptxt"></p></div></div>` : ""}
       </section>
       <div class="tabs noprint" role="tablist">
         ${["qr", "gallery", "settings"].map((k) => `<button role="tab" data-tab="${k}" aria-selected="${tab === k}">${t("tab_" + k)}${k === "gallery" ? ` (${nPhotos})` : ""}</button>`).join("")}
@@ -382,6 +410,9 @@ async function viewHost(code, tab) {
       <section class="card dash-main tab-${tab}" id="tabbody"></section>` }));
     $$("[data-tab]").forEach((b) => b.addEventListener("click", () => { tab = b.dataset.tab; sel = null; history.replaceState(null, "", `#/ev/${code}?tab=${tab}`); draw(); }));
     ({ qr: drawQR, gallery: drawGallery, settings: drawSettings })[tab]?.($("#tabbody"));
+    stopCd?.(); stopCd = $("[data-left]") ? startCountdowns() : null;
+    const pz = $("#pzip");
+    if (pz) pz.onclick = () => { const flat = []; data.guests.forEach((g) => g.photos.forEach((p) => flat.push({ ...p, guest: g.name }))); zipPhotos(flat, data.event.name, "pzipbar", "pziptxt"); };
   };
 
   function drawQR(el) {
@@ -458,14 +489,14 @@ async function viewHost(code, tab) {
       </div>
       <div id="zipbar" hidden><div class="bar"><i></i></div><p class="small muted center" id="ziptxt"></p></div>`;
     const allSel = (g) => g.photos.every((p) => sel.has(p.id));
-    el.innerHTML = `${top}
+    el.innerHTML = `${data.event.purged && !flat.length ? "" : top}
       ${withPhotos.length ? withPhotos.map((g) => `
         <div class="guest-sec">
           <div class="guest-h"><b>${esc(g.name)}</b><span class="gh-r"><span class="muted small">${t("guest_n", { n: g.photos.length })}</span>
             ${selecting ? `<button class="btn ghost sm" data-selg="${g.id}" aria-pressed="${allSel(g)}">${allSel(g) ? t("sel_none") : t("sel_all")}</button>`
               : `<button class="btn ghost sm" data-zip="${g.id}">${t("dl_guest")}</button>`}</span></div>
           <div class="thumbs">${g.photos.map((p) => `<button class="thumb${selecting && sel.has(p.id) ? " on" : ""}" data-pid="${p.id}"${selecting ? ` aria-pressed="${sel.has(p.id)}"` : ""}><img loading="lazy" src="${esc(p.thumb)}" alt=""><span class="n">${p.seq}</span>${selecting ? `<span class="ck" aria-hidden="true"></span>` : ""}</button>`).join("")}</div>
-        </div>`).join("") : `<div class="empty">${art("cameraArt")}<p>${t("no_photos")}</p></div>`}
+        </div>`).join("") : `<div class="empty">${art("cameraArt")}<p>${data.event.purged ? t("purged_host", { time: fmtDateTime(data.event.purged_at || data.event.purge_at) }) : t("no_photos")}</p></div>`}
       ${data.guests.filter((g) => !g.photos.length).length ? `<p class="muted small">${t("guests")}: ${data.guests.filter((g) => !g.photos.length).map((g) => esc(g.name)).join(", ")} (0)</p>` : ""}`;
     if (selecting) {
       const upd = () => {
@@ -482,6 +513,7 @@ async function viewHost(code, tab) {
     }
     $$("[data-pid]", el).forEach((b) => b.onclick = () => viewer(flat, flat.findIndex((p) => p.id === b.dataset.pid), data.event.name,
       { onDelete: async (p) => deletePhotos([p.id]) }));
+    if (!$("#selon", el)) return; // v1.0.20: purged event, no toolbar
     $("#selon").onclick = () => { sel = new Set(); drawGallery(el); };
     $("#rf").onclick = async () => { await load(); draw(); };
     $("#zipall").onclick = () => zipPhotos(flat, data.event.name);
@@ -494,12 +526,13 @@ async function viewHost(code, tab) {
     el.innerHTML = `
       <h3>${t("status")}: ${t(evStatus(ev))}</h3>
       <p class="muted small">${t("ends")}: ${fmtDateTime(ev.ends_at)} · ${t("reveal")}: ${ev.reveal === "after" ? t("reveal_after") : t("reveal_instant")} · ${t("shots_each", { n: ev.shots })}</p>
+      <p class="purge-note">${ev.purged ? t("purged_host", { time: fmtDateTime(ev.purged_at || ev.purge_at) }) : ev.ended ? t("purge_set", { time: fmtDateTime(ev.purge_at) }) : t("purge_rule")}</p>
       ${!ev.ended ? `<button class="btn dark" id="close">${t("close_early")}</button>` : ""}
-      ${ev.closed_at && !endPast ? `<button class="btn ghost" id="reopen">${t("reopen")}</button>` : ""}
+      ${ev.purged ? "" : `${ev.closed_at && !endPast ? `<button class="btn ghost" id="reopen">${t("reopen")}</button>` : ""}
       <label class="lbl">${t("extend")}</label>
       <div class="row wrap">${[[30, "30 " + t("min")], [60, "1 " + t("hour")], [180, "3 " + t("hour")]].map(([m, l]) => `<button class="btn ghost sm grow" data-ext="${m}">+${l}</button>`).join("")}</div>
       <label class="lbl" for="addn">${t("add_cams")}</label>
-      <div class="row addrow"><input class="input grow" id="addn" type="number" inputmode="numeric" min="1" max="200" value="10"><button class="btn sm" id="addc">${t("add")}</button></div>
+      <div class="row addrow"><input class="input grow" id="addn" type="number" inputmode="numeric" min="1" max="200" value="10"><button class="btn sm" id="addc">${t("add")}</button></div>`}
       <hr class="hr">
       <h3 id="tp-set-l">${t("theme_title")}</h3>
       <p class="hint" style="margin-top:0">${t("theme_sub")}</p>
@@ -514,7 +547,7 @@ async function viewHost(code, tab) {
     $("#close")?.addEventListener("click", async () => { if (await confirmDialog(t("close_confirm"))) upd({ close: true }); });
     $("#reopen")?.addEventListener("click", () => upd({ reopen: true }));
     $$("[data-ext]", el).forEach((b) => b.onclick = () => upd({ extend_minutes: +b.dataset.ext }));
-    $("#addc").onclick = () => upd({ add_cameras: +$("#addn").value });
+    if ($("#addc")) $("#addc").onclick = () => upd({ add_cameras: +$("#addn").value });
     const savedTheme = THEME_IDS.includes(ev.theme) ? ev.theme : DEFAULT_THEME;
     const tpick = themePicker($("#tp-set"), savedTheme, (k) => { $("#tp-save").disabled = k === savedTheme; });
     $("#tp-save").onclick = () => upd({ theme: tpick.get() });
@@ -529,7 +562,7 @@ async function viewHost(code, tab) {
   draw();
   idle(() => loadScript("vendor/qrcode.js").catch(() => {}));
   const timer = setInterval(async () => { if (tab === "gallery" && !sel && !$(".modal") && !$(".dialog") && document.visibilityState === "visible") { try { await load(); draw(); } catch {} } }, 45000);
-  cleanup = () => clearInterval(timer);
+  cleanup = () => { clearInterval(timer); stopCd?.(); };
 }
 
 function selectText(el) { const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
@@ -627,10 +660,10 @@ function viewer(list, idx, title, { onDelete = null } = {}) {
   show();
 }
 
-async function zipPhotos(list, name) {
+async function zipPhotos(list, name, barId = "zipbar", txtId = "ziptxt") {
   if (!list.length) return;
   await loadScript("vendor/jszip.min.js");
-  const bar = $("#zipbar"), txt = $("#ziptxt"); if (bar) bar.hidden = false;
+  const bar = $("#" + barId), txt = $("#" + txtId); if (bar) bar.hidden = false;
   const zip = new window.JSZip(); let done = 0;
   const upd = () => { if (bar) { $("i", bar).style.width = (100 * done / list.length) + "%"; txt.textContent = t("zipping", { n: done, t: list.length }); } };
   upd();
@@ -654,6 +687,7 @@ async function viewGuestEvent(code) {
     render(shell({ back: "#/", body: `<div class="card"><div class="err-box">${errMsg(e)}</div><a class="btn ghost" href="#/">OK</a></div>` })); return;
   }
   await useTheme(ev.theme); rememberTheme(code, ev.theme);
+  if (ev.purged) return purgedScreen(ev);
   idle(() => camModules().catch(() => {})); // the camera opens next
   const blocked = ev.ended ? t("ev_over") : ev.cameras_left <= 0 ? t("no_cams") : "";
   // v1.0.16: install step BEFORE the name (iOS Home Screen apps do not share Safari's storage)
@@ -808,6 +842,7 @@ async function viewCamera(code) {
   const [{ Camera, fromFile, click }, { FILTERS, DEFAULT_FILTER, newLeak, loadStampFonts }, { Preview }] = await mods;
   if (!location.hash.toUpperCase().startsWith(`#/E/${code}/CAM`)) return; // navigated away meanwhile
   await useTheme(st.event.theme); rememberTheme(code, st.event.theme);
+  if (st.event.purged) return purgedScreen(st.event);
   let confirmed = !fresh; // shutter off until the server state is in
   let serverLeft = st.guest.shots_left;
   const unreserved = async () => (await pending(code)).filter((i) => !i.photo_id).length;
@@ -904,7 +939,7 @@ async function viewCamera(code) {
       forgetGuest(code); return route(); // any other answer: open again without the cache (shows the usual error page)
     }
     const a = st.event, b = r.event;
-    if (b.theme !== a.theme || b.name !== a.name || b.event_date !== a.event_date || !!b.ended !== !!a.ended || r.guest.name !== st.guest.name) return route();
+    if (b.theme !== a.theme || b.name !== a.name || b.event_date !== a.event_date || !!b.ended !== !!a.ended || !!b.purged !== !!a.purged || r.guest.name !== st.guest.name) return route();
     serverLeft = r.guest.shots_left; const was = left; left = serverLeft - (await unreserved()); confirmed = true;
     if (!alive) return;
     if (left <= 0 && was > 0 && !a.ended) showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`);
@@ -997,11 +1032,92 @@ async function viewCamera(code) {
 }
 
 // ---------- guest: my roll ----------
+// ---------- guest: save ALL photos as normal images (v1.0.20) ----------
+// Phones: Web Share with files (iPhone "Save N Images" -> Photos, Android -> Gallery/Files), in batches of <= 10 files / <= 40 MB
+// (one tap per batch: each share needs its own user gesture). Elsewhere: one plain download per photo, one after another. Never a ZIP.
+const SAVE_MAX_FILES = 10, SAVE_MAX_BYTES = 40e6, SAVE_DL_GAP = 450;
+const saveName = (code, p) => `SnapQuest-${code}-${String(p.seq).padStart(2, "0")}.jpg`;
+function saveBatches(list) { // greedy: <= 10 files and <= 40 MB (sizes from the server; unknown = 1.5 MB)
+  const out = []; let cur = [], bytes = 0;
+  for (const p of list) {
+    const b = p.bytes || 1.5e6;
+    if (cur.length && (cur.length >= SAVE_MAX_FILES || bytes + b > SAVE_MAX_BYTES)) { out.push(cur); cur = []; bytes = 0; }
+    cur.push(p); bytes += b;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+function canShareFiles() {
+  try { return isTouch() && !!navigator.share && !!navigator.canShare && navigator.canShare({ files: [new File([new Uint8Array([255, 216, 255])], "t.jpg", { type: "image/jpeg" })] }); }
+  catch { return false; }
+}
+async function photoFile(code, p) {
+  const r = await fetch(p.url); if (!r.ok) throw new Error("fetch " + r.status);
+  return new File([await r.blob()], saveName(code, p), { type: "image/jpeg" });
+}
+function saveAllButton(btn, lbl, stEl, list, code) {
+  const share = canShareFiles();
+  const batches = share ? saveBatches(list) : [list];
+  const files = new Map(); // photo id -> File (kept, so "save again" does not download twice)
+  let bi = 0, busy = false;
+  const total = list.length;
+  const range = (i) => { const a = batches.slice(0, i).reduce((n, b) => n + b.length, 0) + 1; return { a, b: a + batches[i].length - 1 }; };
+  const label = () => {
+    if (bi >= batches.length) { lbl.textContent = t("save_again"); return; }
+    lbl.textContent = share && batches.length > 1 ? t("save_range", range(bi)) : t("save_all");
+  };
+  const load = async (batch) => {
+    let n = 0; const todo = batch.filter((p) => !files.has(p.id));
+    stEl.textContent = t("save_loading", { n: batch.length - todo.length, t: batch.length });
+    const q = [...todo];
+    const worker = async () => { while (q.length) { const p = q.shift(); files.set(p.id, await photoFile(code, p)); n++; stEl.textContent = t("save_loading", { n: batch.length - todo.length + n, t: batch.length }); } };
+    await Promise.all([1, 2, 3].map(worker));
+    return batch.map((p) => files.get(p.id));
+  };
+  const downloadAll = async () => {
+    for (let i = 0; i < list.length; i++) {
+      stEl.textContent = t("save_dl", { n: i + 1, t: total });
+      const f = files.get(list[i].id) || await photoFile(code, list[i]); files.set(list[i].id, f);
+      const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+      if (i < list.length - 1) await new Promise((r) => setTimeout(r, SAVE_DL_GAP));
+    }
+  };
+  let ready = null; // files of the current batch, loaded but not shared yet (the tap that loaded them lost its gesture)
+  btn.addEventListener("click", async () => {
+    if (busy) return;
+    if (bi >= batches.length) { bi = 0; ready = null; }
+    busy = true; btn.disabled = true;
+    try {
+      if (!share) { await downloadAll(); bi = batches.length; stEl.textContent = t("save_done"); return; }
+      const fl = ready || await load(batches[bi]);
+      ready = fl;
+      if (navigator.canShare && !navigator.canShare({ files: fl })) throw Object.assign(new Error("cannot share"), { name: "TypeError" });
+      try { await navigator.share({ files: fl }); }
+      catch (e) {
+        if (e.name === "AbortError") { stEl.textContent = t("save_tip"); return; }          // closed the sheet: same batch again
+        if (e.name === "NotAllowedError") { stEl.textContent = t("save_ready", range(bi)); return; } // gesture expired while loading: tap again
+        throw e;
+      }
+      ready = null; bi++;
+      if (bi >= batches.length) stEl.textContent = t("save_done");
+      else { stEl.textContent = t("save_tip"); load(batches[bi]).then((f) => { ready = f; stEl.textContent = t("save_ready", range(bi)); }).catch(() => {}); }
+    } catch (e) {
+      console.error(e);
+      if (share && e.name === "TypeError") { try { await downloadAll(); bi = batches.length; stEl.textContent = t("save_done"); } catch { stEl.textContent = t("save_fail"); } }
+      else stEl.textContent = t("save_fail");
+    } finally { busy = false; btn.disabled = false; label(); }
+  });
+  label();
+  btn.dataset.mode = share ? "share" : "download"; btn.dataset.batches = String(batches.length);
+}
+
 async function viewRoll(code) {
   code = String(code || "").toUpperCase();
   render(shell({ hero: "small", body: spinner() }));
   const st = await guestState(code); if (!st) return;
   await useTheme(st.event.theme); rememberTheme(code, st.event.theme);
+  if (st.event.purged) return purgedScreen(st.event);
   const q = await pending(code);
   const ev = st.event;
   const done = st.photos.filter((p) => p.status === "done");
@@ -1017,6 +1133,12 @@ async function viewRoll(code) {
     <section class="card">
       <div class="headrow"><h1>${t("my_roll")}</h1><span class="pill">${st.guest.shots_used}/${ev.shots} ${t("taken")}</span></div>
       <p class="muted small names" style="margin:6px 0 14px">${esc(ev.name)} · ${esc(st.guest.name)}</p>
+      ${ev.developed && list.length ? `<div class="purge-box save-box" role="status">
+        <p><b>${t("save_before", { time: fmtDateTime(ev.purge_at) })}</b></p>
+        ${ev.ended ? `<p class="purge-left" data-left="${esc(ev.purge_at)}"></p>` : ""}
+        <button class="btn save-all" id="saveall" type="button">${art("icon", "dl")} <span id="saveall-l">${t("save_all")}</span></button>
+        <p class="small save-st" id="savest" aria-live="polite">${t("save_tip")}</p>
+      </div>` : ""}
       ${grid}
       <p class="muted small" style="margin-top:12px">${t("only_yours")}</p>
       ${!ev.ended && st.guest.shots_left > 0 ? `<a class="btn" href="#/e/${code}/cam">${t("back_cam")}</a>` : ""}
@@ -1027,6 +1149,11 @@ async function viewRoll(code) {
       <p class="muted small" style="margin:0">${t("recovery_note")} ${t("event_code")}: <b class="pixel" style="font-size:12px">${ev.code}</b></p>
     </section>` }));
   $$("[data-pid]").forEach((b) => b.onclick = () => viewer(list, list.findIndex((p) => p.id === b.dataset.pid), ev.name));
+  if ($("#saveall")) {
+    const stop = $("[data-left]") ? startCountdowns() : null;
+    if (stop) cleanup = stop;
+    saveAllButton($("#saveall"), $("#saveall-l"), $("#savest"), list, code);
+  }
   if (!ev.developed) {
     const ms = new Date(ev.reveal_at).getTime() - Date.now();
     if (ms > 0 && ms < 864e5) { const tm = setTimeout(() => route(), ms + 1500); cleanup = () => clearTimeout(tm); }

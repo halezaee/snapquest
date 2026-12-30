@@ -54,6 +54,7 @@ function themeVal(v: unknown) {
   if (!THEMES.includes(s)) fail(400, "bad_theme");
   return s;
 }
+const PURGE_MS = 72 * 3600e3, PURGE_BATCH = 500;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const normCode = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
@@ -70,7 +71,9 @@ function eventState(e: any) {
   const closed = e.closed_at ? new Date(e.closed_at).getTime() : null;
   const ended = closed !== null || now >= end;
   const revealAt = closed !== null ? Math.min(closed, end) : end;
-  return { ended, revealAt: new Date(revealAt).toISOString(), developed: e.reveal === "instant" || now >= revealAt };
+  // v1.0.20: photos auto-delete PURGE_MS after the event ends (= revealAt, the earlier of end time and host close)
+  return { ended, revealAt: new Date(revealAt).toISOString(), developed: e.reveal === "instant" || now >= revealAt,
+    purgeAt: new Date(revealAt + PURGE_MS).toISOString(), purged: !!e.photos_purged_at };
 }
 function publicEvent(e: any, used: number) {
   const s = eventState(e);
@@ -79,6 +82,7 @@ function publicEvent(e: any, used: number) {
     event_date: e.event_date instanceof Date ? e.event_date.toISOString().slice(0, 10) : String(e.event_date).slice(0, 10), ends_at: e.ends_at, closed_at: e.closed_at,
     cameras: e.cameras, cameras_used: used, cameras_left: Math.max(0, e.cameras - used),
     shots: e.shots, reveal: e.reveal, theme: THEMES.includes(e.theme) ? e.theme : DEFAULT_THEME, stamp_bg: e.stamp_bg ?? STAMP_BG, stamp_fg: e.stamp_fg ?? STAMP_FG, ended: s.ended, reveal_at: s.revealAt, developed: s.developed,
+    purge_at: s.purgeAt, purged: s.purged, purged_at: e.photos_purged_at ?? null,
   };
 }
 
@@ -114,7 +118,7 @@ async function guestFromToken(gt: unknown) {
   const t = String(gt ?? "");
   if (t.length < 20 || t.length > 100) fail(401, "guest_session_invalid");
   const [g] = await sql`
-    select g.*, e.code, e.name as event_name, e.event_date, e.ends_at, e.closed_at, e.cameras, e.shots, e.reveal, e.theme, e.stamp_bg, e.stamp_fg, e.id as eid
+    select g.*, e.code, e.name as event_name, e.event_date, e.ends_at, e.closed_at, e.cameras, e.shots, e.reveal, e.theme, e.stamp_bg, e.stamp_fg, e.photos_purged_at, e.id as eid
     from eventcam.guest_sessions s join eventcam.guests g on g.id = s.guest_id join eventcam.events e on e.id = g.event_id
     where s.token_hash = ${await sha(t)}`;
   if (!g) fail(401, "guest_session_invalid");
@@ -129,17 +133,17 @@ async function newGuestSession(guestId: string) {
 
 async function guestView(g: any) {
   const e = { code: g.code, name: g.event_name, event_date: g.event_date, ends_at: g.ends_at, closed_at: g.closed_at,
-    cameras: g.cameras, shots: g.shots, reveal: g.reveal, theme: g.theme, stamp_bg: g.stamp_bg, stamp_fg: g.stamp_fg };
+    cameras: g.cameras, shots: g.shots, reveal: g.reveal, theme: g.theme, stamp_bg: g.stamp_bg, stamp_fg: g.stamp_fg, photos_purged_at: g.photos_purged_at };
   const [{ used }] = await sql`select count(*)::int used from eventcam.guests where event_id = ${g.eid}`;
   const ev = publicEvent(e, used);
-  const photos = await sql`select id, seq, status, path, thumb_path, taken_at, filter from eventcam.photos where guest_id = ${g.id} order by seq`;
+  const photos = await sql`select id, seq, status, path, thumb_path, taken_at, filter, bytes from eventcam.photos where guest_id = ${g.id} order by seq`;
   let urls: Record<string, string> = {};
   if (ev.developed) urls = await signMany(photos.filter((p: any) => p.status === "done").flatMap((p: any) => [p.path, p.thumb_path]));
   return {
     event: ev,
     guest: { name: g.name, recovery_code: g.recovery_code, shots_used: g.shots_used, shots_left: Math.max(0, g.shots - g.shots_used) },
     photos: photos.map((p: any) => ({
-      id: p.id, seq: p.seq, status: p.status, taken_at: p.taken_at, filter: p.filter,
+      id: p.id, seq: p.seq, status: p.status, taken_at: p.taken_at, filter: p.filter, bytes: p.bytes ?? null,
       url: ev.developed && p.status === "done" ? urls[p.path] ?? null : null,
       thumb: ev.developed && p.status === "done" ? (urls[p.thumb_path] ?? urls[p.path] ?? null) : null,
     })),
@@ -312,6 +316,8 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     const e = await ownedEvent(u.id, b.code);
     // stamp colours: validated before anything changes; apply to new shots only (guests read them when the camera opens)
     const sBg = stampColor(b.stamp_bg), sFg = stampColor(b.stamp_fg), th = themeVal(b.theme);
+    // v1.0.20: once the photos are auto-deleted the event cannot run again
+    if (e.photos_purged_at && (b.reopen || b.extend_minutes || b.add_cameras)) fail(409, "event_purged");
     if (b.close) {
       await sql`update eventcam.events set closed_at = now() where id = ${e.id} and closed_at is null`;
     }
@@ -385,6 +391,46 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
   },
 };
 
+// ---------- v1.0.20: auto-delete photos 72 h after the event ends ----------
+// Called hourly by pg_cron (eventcam.trigger_purge -> pg_net) with header x-purge-secret = Vault 'snapquest_purge_secret'.
+// Never callable by the public: no/wrong secret -> 403. Idempotent and batched (<= PURGE_BATCH storage objects per run).
+function sameStr(a: string, b: string) {
+  if (a.length !== b.length) return false;
+  let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+async function purge(req: Request, ip: string) {
+  const given = req.headers.get("x-purge-secret") ?? "";
+  const [row] = await sql`select decrypted_secret s from vault.decrypted_secrets where name = 'snapquest_purge_secret'`;
+  if (!row?.s || given.length < 32 || !sameStr(given, row.s)) {
+    await rateLimit(`purge-bad:${ip}`, 20, 3600); // slows down guessing (429 after 20 bad tries/hour)
+    fail(403, "forbidden");
+  }
+  const due = await sql`select id, code, due_at from eventcam.purge_due(50)`;
+  let budget = PURGE_BATCH, removed = 0, rows = 0;
+  const purged: string[] = [], partial: string[] = [], errors: string[] = [];
+  for (const e of due) {
+    if (budget <= 0) { partial.push(e.code); continue; }
+    const objs = await sql`select name from storage.objects where bucket_id = ${BUCKET} and name like ${e.id + "/%"} order by name limit ${budget}`;
+    if (objs.length) {
+      const names = objs.map((o: any) => o.name);
+      const { data, error } = await sb.storage.from(BUCKET).remove(names);
+      if (error) { errors.push(`${e.code}: ${error.message}`); console.error("purge storage", e.code, error); continue; }
+      removed += data?.length ?? 0; budget -= names.length;
+    }
+    const [{ n }] = await sql`select eventcam.finish_purge(${e.id}::uuid) n`;
+    if (n >= 0) { rows += n; purged.push(e.code); } else partial.push(e.code);
+  }
+  const note = [purged.length ? "purged " + purged.join(",") : "", partial.length ? "pending " + partial.join(",") : "", errors.join("; ")].filter(Boolean).join(" | ") || null;
+  if (due.length || removed) {
+    await sql`insert into eventcam.purge_log(events_due, events_purged, objects_removed, rows_deleted, note)
+              values (${due.length}, ${purged.length}, ${removed}, ${rows}, ${note})`;
+  }
+  await sql`delete from eventcam.purge_log where run_at < now() - interval '90 days'`;
+  console.log("purge", JSON.stringify({ due: due.length, purged, partial, removed, rows, errors }));
+  return { due: due.length, purged, partial, objects_removed: removed, rows_deleted: rows, errors };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
@@ -393,6 +439,7 @@ Deno.serve(async (req) => {
   const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
   try {
     const body = await req.json().catch(() => ({}));
+    if (body?.action === "purge") return json(await purge(req, ip));
     const fn = actions[String(body?.action)];
     if (!fn) return json({ error: "unknown_action" }, 400);
     return json(await fn(body, req, ip));

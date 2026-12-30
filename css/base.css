@@ -407,3 +407,24 @@ html, body, button, a, label, input, select, textarea, [role=button], [role=radi
 .inst-cont { margin-top: 12px; }
 .inst-never { justify-content: center; }
 @media (min-width: 600px) and (orientation: landscape) { .inst-hero { max-width: 240px; } }
+
+/* ---------- v1.0.20: photo auto-delete (3 days after the event ends) ---------- */
+.purge-box { background: #fff1cf; background: color-mix(in srgb, var(--warn) 22%, var(--card)); color: var(--ink); border: var(--border-w) solid var(--line, var(--ink)); border-left-width: 8px; border-left-color: var(--warn); border-radius: var(--radius-sm); padding: 12px; margin: 14px 0 0; }
+.purge-box p { margin: 0 0 8px; font-size: 15px; line-height: 1.35; }
+.purge-box p:last-child { margin-bottom: 0; }
+.purge-box.gone { background: var(--card-2); border-left-color: var(--muted); }
+.purge-box.gone b { display: block; margin-bottom: 4px; font-size: 17px; }
+.purge-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.purge-row .purge-left { flex: 1 1 auto; min-width: 0; }
+.purge-row .btn { flex: 0 0 auto; max-width: 100%; white-space: normal; }
+.purge-left { font-family: var(--font-display); font-size: 15px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.purge-box #pzipbar { margin-top: 10px; }
+.save-box { margin: 0 0 14px; }
+.save-box .btn.save-all { width: 100%; min-height: 52px; white-space: normal; display: flex; align-items: center; justify-content: center; gap: 8px; margin: 4px 0 8px; }
+.save-box .btn.save-all svg { width: 20px; height: 20px; flex: 0 0 auto; }
+.save-box .save-st { color: var(--ink-soft); margin: 0; }
+.purge-note { font-size: 13px; color: var(--ink-soft); margin: 14px 0 0; padding: 8px 10px; border: 2px dashed var(--line, var(--ink)); border-radius: var(--radius-sm); line-height: 1.35; }
+.ev-purge { font-size: 12px; font-weight: 800; color: var(--ink); background: #ffe9b8; background: color-mix(in srgb, var(--warn) 30%, var(--card)); border-radius: 6px; padding: 2px 8px; margin-top: 4px; display: inline-block; max-width: 100%; }
+.ev-purge.gone { background: var(--card-2); color: var(--ink-soft); }
+.purged-card .purged-ic { width: 96px; margin: 4px auto 8px; opacity: .55; filter: grayscale(1); }
+.purged-card h2 { margin: 8px 0 6px; }

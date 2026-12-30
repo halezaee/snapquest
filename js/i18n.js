@@ -1,6 +1,15 @@
 // Bahasa Melayu (default) + English.
 const D = {
   ms: {
+    // v1.0.20: photos auto-delete 3 days after the event ends
+    purge_banner: "Gambar akan dipadam secara automatik pada {time} — muat turun ZIP sekarang.", purge_left: "Tinggal {t}", purge_zip: "Muat turun ZIP",
+    purge_card: "Dipadam auto {time}", purged_t: "Gambar telah dipadam", purged_host: "Gambar majlis ini dipadam secara automatik pada {time} (3 hari selepas majlis tamat).",
+    purged_guest_t: "Gambar majlis ini telah dipadam", purged_guest_s: "Gambar disimpan selama 3 hari selepas majlis tamat, kemudian dipadam secara automatik. Terima kasih kerana menyertai!",
+    purge_rule: "Gambar dipadam secara automatik 3 hari selepas majlis tamat. Muat turun ZIP sebelum itu.", purge_set: "Gambar akan dipadam secara automatik pada {time}.",
+    save_before: "Simpan gambar anda sebelum {time}", save_all: "Simpan semua gambar", save_range: "Simpan {a}–{b}", save_loading: "Memuatkan {n}/{t}…",
+    save_ready: "Sedia! Ketik untuk simpan {a}–{b}", save_done: "✓ Semua gambar disimpan", save_again: "Simpan semula", save_dl: "Memuat turun {n}/{t}…",
+    save_tip: "iPhone: pilih \"Simpan Imej\". Android: pilih Galeri atau Fail.", save_fail: "Tidak dapat memuatkan gambar. Sila cuba lagi.",
+    err_event_purged: "Gambar majlis ini telah dipadam.", u_day: "hari", u_hr: "jam", u_min: "min", u_sec: "saat",
     tagline: "Kamera pakai buang untuk majlis anda. Tetamu imbas QR, ambil gambar, dan semua gambar terkumpul untuk tuan rumah.",
     guest_title: "Saya tetamu", guest_sub: "Masukkan kod majlis (atau imbas QR).", event_code: "Kod majlis", go: "Jom!",
     host_title: "Saya penganjur", host_sub: "Cipta majlis dan lihat semua gambar.", host_btn: "Log masuk penganjur",
@@ -80,6 +89,14 @@ const D = {
     guest_n: "{n} gambar", host_dash: "Papan pemuka", total_size: "Saiz",
   },
   en: {
+    purge_banner: "Photos will be deleted automatically on {time} — download the ZIP now.", purge_left: "{t} left", purge_zip: "Download ZIP",
+    purge_card: "Auto-deletes {time}", purged_t: "Photos have been deleted", purged_host: "This event's photos were deleted automatically on {time} (3 days after it ended).",
+    purged_guest_t: "This event's photos have been deleted", purged_guest_s: "Photos are kept for 3 days after the event ends, then deleted automatically. Thanks for joining!",
+    purge_rule: "Photos are deleted automatically 3 days after the event ends. Download the ZIP before then.", purge_set: "Photos will be deleted automatically on {time}.",
+    save_before: "Save your photos before {time}", save_all: "Save all photos", save_range: "Save {a}–{b}", save_loading: "Loading {n}/{t}…",
+    save_ready: "Ready! Tap to save {a}–{b}", save_done: "✓ All photos saved", save_again: "Save again", save_dl: "Downloading {n}/{t}…",
+    save_tip: "iPhone: choose \"Save Images\". Android: choose Gallery or Files.", save_fail: "Couldn't load the photos. Please try again.",
+    err_event_purged: "This event's photos have been deleted.", u_day: "d", u_hr: "h", u_min: "min", u_sec: "s",
     tagline: "A disposable camera for your event. Guests scan a QR, snap photos, and every shot lands with the host.",
     guest_title: "I'm a guest", guest_sub: "Enter the event code (or scan the QR).", event_code: "Event code", go: "Let's go!",
     host_title: "I'm hosting", host_sub: "Create events and see every photo.", host_btn: "Host log in",

@@ -84,3 +84,78 @@ revoke all on all tables in schema eventcam from public, anon, authenticated;
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('photos', 'photos', false, 4194304, array['image/jpeg'])
 on conflict (id) do update set public = false, file_size_limit = 4194304, allowed_mime_types = array['image/jpeg'];
+
+-- ---------------------------------------------------------------------------
+-- v1.0.20: photos auto-delete 72 hours after an event ends (Hale's rule: keep the
+-- Free plan's 1 GB storage clear). "Ends" = the earlier of ends_at and closed_at
+-- (the same moment the photos are revealed). The event row stays, marked with
+-- photos_purged_at; its photo rows and storage objects (full + _t thumb) go.
+-- pg_cron (hourly) -> eventcam.trigger_purge() -> pg_net POST to the Edge Function
+-- "api" action "purge" with header x-purge-secret (Vault secret
+-- 'snapquest_purge_secret'; the function compares it with the same Vault value).
+-- The function removes the objects through the Storage API (max 500 per run), then
+-- eventcam.finish_purge() deletes the rows + stamps the event once none are left.
+-- ---------------------------------------------------------------------------
+alter table eventcam.events add column if not exists photos_purged_at timestamptz;
+
+create table if not exists eventcam.purge_log (
+  id              bigserial primary key,
+  run_at          timestamptz not null default now(),
+  events_due      int not null default 0,
+  events_purged   int not null default 0,
+  objects_removed int not null default 0,
+  rows_deleted    int not null default 0,
+  note            text
+);
+alter table eventcam.purge_log enable row level security;
+revoke all on eventcam.purge_log from public, anon, authenticated;
+
+-- when an event's photos are due to go (null-safe: an event that has not ended yet gives ends_at + 72h)
+create or replace function eventcam.purge_at(ends_at timestamptz, closed_at timestamptz)
+returns timestamptz language sql immutable as $$
+  select least(ends_at, coalesce(closed_at, ends_at)) + interval '72 hours'
+$$;
+
+create or replace function eventcam.purge_due(max_events int default 20)
+returns table (id uuid, code text, due_at timestamptz)
+language sql stable set search_path = '' as $$
+  select e.id, e.code, eventcam.purge_at(e.ends_at, e.closed_at)
+  from eventcam.events e
+  where e.photos_purged_at is null and eventcam.purge_at(e.ends_at, e.closed_at) <= now()
+  order by 3 limit max_events
+$$;
+
+-- rows + stamp, only once the event has no storage objects left (idempotent)
+create or replace function eventcam.finish_purge(eid uuid)
+returns int language plpgsql set search_path = '' as $$
+declare n int;
+begin
+  if exists (select 1 from storage.objects o where o.bucket_id = 'photos' and o.name like eid::text || '/%') then
+    return -1;
+  end if;
+  delete from eventcam.photos p where p.event_id = eid;
+  get diagnostics n = row_count;
+  update eventcam.events set photos_purged_at = now() where id = eid and photos_purged_at is null;
+  return n;
+end $$;
+
+revoke all on function eventcam.purge_at(timestamptz, timestamptz), eventcam.purge_due(int), eventcam.finish_purge(uuid) from public, anon, authenticated;
+
+create extension if not exists pg_net;
+create extension if not exists pg_cron;
+
+-- the Vault secret is created once, out of band:
+--   select vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'snapquest_purge_secret', 'SnapQuest photo purge (pg_cron -> Edge Function api)');
+create or replace function eventcam.trigger_purge()
+returns bigint language sql security definer set search_path = '' as $$
+  select net.http_post(
+    url := 'https://luyyfrhhjiczvugkjblq.supabase.co/functions/v1/api',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+      'x-purge-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'snapquest_purge_secret')),
+    body := '{"action":"purge"}'::jsonb,
+    timeout_milliseconds := 60000)
+$$;
+revoke all on function eventcam.trigger_purge() from public, anon, authenticated;
+
+-- hourly at :07 (idempotent: cron.schedule with the same name updates the job)
+select cron.schedule('snapquest-purge-photos', '7 * * * *', 'select eventcam.trigger_purge()');
