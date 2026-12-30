@@ -8,8 +8,8 @@ from playwright.sync_api import sync_playwright, expect
 PHASE = sys.argv[1]
 BASE = sys.argv[2] if len(sys.argv) > 2 else "http://localhost:8080/"
 SHOTS = os.environ.get("SQ_SHOTS", "/workspace/projects/82f40e21-1daf-40b7-b2c3-afec0bd07420/screenshots")
-API = "https://uzqekdnkepjbeyzlwrog.supabase.co/functions/v1/api"
-SB = "https://uzqekdnkepjbeyzlwrog.supabase.co"
+API = "https://luyyfrhhjiczvugkjblq.supabase.co/functions/v1/api"
+SB = "https://luyyfrhhjiczvugkjblq.supabase.co"
 ANON = open(os.path.join(os.path.dirname(__file__), "../js/config.js")).read().split('SUPABASE_ANON_KEY = "')[1].split('"')[0]
 STATE = "/tmp/sq_state.json"
 st = json.load(open(STATE)) if os.path.exists(STATE) and PHASE != "host" else {}
