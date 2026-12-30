@@ -1,9 +1,10 @@
-// Film looks. One definition drives both the live preview and the baked photo:
-//  - colour: a chain of CSS filter functions. The preview puts it on the <video> as a CSS filter;
-//    the bake applies the same maths per pixel (iOS Safari has no ctx.filter).
-//  - tone: per-channel "multiply" (warm highlights) then "screen" (lifted, tinted blacks). Preview: blend layers.
-//  - grain: overlay-blended noise (strongest in midtones, like film). Preview: animated noise canvas.
-//  - vignette + light leak: drawn by the same functions onto a canvas, multiplied / screened on top.
+// Film looks. One definition and ONE pixel pipeline (shadePixels + fxLayers) drive both the live preview
+// (js/preview.js draws the video into a canvas each frame) and the baked photo:
+//  - colour: a chain of CSS filter functions, applied as their Filter Effects matrices per pixel
+//    (never CSS filter on <video> or ctx.filter: iOS Safari breaks / lacks them).
+//  - tone: per-channel "multiply" (warm highlights) then "screen" (lifted, tinted blacks), as a LUT.
+//  - grain: overlay-blended noise (strongest in midtones, like film).
+//  - vignette + light leak: canvas layers composited with multiply / screen (canvas blend modes, not CSS mix-blend-mode).
 export const FILTERS = [
   { id: "dazz", label: "DAZZ",
     css: [["contrast", 1.06], ["saturate", 1.04], ["sepia", 0.22], ["brightness", 1.03]],
@@ -87,57 +88,54 @@ export function drawVignette(ctx, w, h, k) {
   ctx.fillStyle = g; ctx.fillRect(-w, -w * 2, w * 2, w * 4);
   ctx.restore();
 }
-// noise tile for the preview grain layer (overlay blend: grey 128 = no change)
-export function drawNoise(ctx, w, h, amp, clump) {
-  const im = ctx.createImageData(w, h), d = im.data; let s = (Math.random() * 4294967295) >>> 0;
-  const rnd = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const v = 128 + (rnd() - 0.5) * 2 * amp * 255; const i = (y * w + x) * 4;
-    d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+// ---- the pixel pipeline, shared by the live preview (js/preview.js) and the baked photo ----
+const prepCache = {};
+function prep(f) {
+  return prepCache[f.id] || (prepCache[f.id] = { M: matrixFor(f).map((v, i) => (i % 4 === 3 ? v * 255 : v)), L: toneLut(f), amp: f.grain * 4 });
+}
+// colour matrix -> tone LUT -> overlay grain, in place on RGBA pixels. rnd() returns -0.5..0.5.
+export function shadePixels(d, w, h, filterId, rnd) {
+  const f = getFilter(filterId), { M, L: [Lr, Lg, Lb], amp } = prep(f); // overlay: delta = 2*min(b,1-b)*(noise-0.5)
+  const cw = (w + 1) >> 1, row = new Float32Array(cw), clump = f.clump;
+  const m0 = M[0], m1 = M[1], m2 = M[2], m3 = M[3], m4 = M[4], m5 = M[5], m6 = M[6], m7 = M[7], m8 = M[8], m9 = M[9], m10 = M[10], m11 = M[11];
+  for (let y = 0; y < h; y++) {
+    if (clump && !(y & 1)) for (let i = 0; i < cw; i++) row[i] = rnd();
+    let p = y * w * 4;
+    for (let x = 0; x < w; x++, p += 4) {
+      const r = d[p], g = d[p + 1], b = d[p + 2];
+      let R = m0 * r + m1 * g + m2 * b + m3, G = m4 * r + m5 * g + m6 * b + m7, B = m8 * r + m9 * g + m10 * b + m11;
+      R = Lr[R < 0 ? 0 : R > 255 ? 255 : R | 0]; G = Lg[G < 0 ? 0 : G > 255 ? 255 : G | 0]; B = Lb[B < 0 ? 0 : B > 255 ? 255 : B | 0];
+      const n = (clump ? row[x >> 1] * 0.7 + rnd() * 0.3 : rnd()) * amp;
+      d[p] = R + n * (R < 128 ? R : 255 - R); d[p + 1] = G + n * (G < 128 ? G : 255 - G); d[p + 2] = B + n * (B < 128 ? B : 255 - B);
+    }
   }
-  ctx.putImageData(im, 0, 0);
-  if (clump) { ctx.imageSmoothingEnabled = false; ctx.drawImage(ctx.canvas, 0, 0, w / 2, h / 2, 0, 0, w, h); }
+}
+// vignette (multiply) + light leak (screen) layers at quarter size, to be stretched over a w x h image
+export function fxLayers(filterId, leak, w, h) {
+  const f = getFilter(filterId), out = [];
+  const layer = (draw, op) => {
+    const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w / 4)); c.height = Math.max(1, Math.round(h / 4));
+    draw(c.getContext("2d"), c.width, c.height); out.push([c, op]);
+  };
+  if (f.vignette) layer((c, W, H) => drawVignette(c, W, H, f.vignette), "multiply");
+  if (f.leak && leak) layer((c, W, H) => drawLeak(c, W, H, leak), "screen");
+  return out;
+}
+export function drawLayers(ctx, layers, w, h) {
+  for (const [c, op] of layers) { ctx.save(); ctx.globalCompositeOperation = op; ctx.imageSmoothingEnabled = true; ctx.drawImage(c, 0, 0, w, h); ctx.restore(); }
+}
+export function xorshift() {
+  let s = (Math.random() * 4294967295) >>> 0 || 1;
+  return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296 - 0.5; };
 }
 
 // ---- bake: the whole look into a canvas, in place ----
 export function bake(canvas, filterId, leak) {
-  const f = getFilter(filterId), w = canvas.width, h = canvas.height;
+  const w = canvas.width, h = canvas.height;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const im = ctx.getImageData(0, 0, w, h), d = im.data;
-  const M = matrixFor(f).map((v, i) => (i % 4 === 3 ? v * 255 : v));
-  const [Lr, Lg, Lb] = toneLut(f);
-  const amp = f.grain * 4; // overlay blend: delta = 2*min(b,1-b)*(noise-0.5), noise-0.5 in ±grain
-  let s = (Math.random() * 4294967295) >>> 0 || 1;
-  const rnd = () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296 - 0.5; };
-  const cw = (w + 1) >> 1, row = new Float32Array(cw);
-  for (let y = 0; y < h; y++) {
-    if (f.clump && !(y & 1)) for (let i = 0; i < cw; i++) row[i] = rnd();
-    let p = y * w * 4;
-    for (let x = 0; x < w; x++, p += 4) {
-      const r = d[p], g = d[p + 1], b = d[p + 2];
-      let R = M[0] * r + M[1] * g + M[2] * b + M[3], G = M[4] * r + M[5] * g + M[6] * b + M[7], B = M[8] * r + M[9] * g + M[10] * b + M[11];
-      R = Lr[R < 0 ? 0 : R > 255 ? 255 : R | 0]; G = Lg[G < 0 ? 0 : G > 255 ? 255 : G | 0]; B = Lb[B < 0 ? 0 : B > 255 ? 255 : B | 0];
-      const n = (f.clump ? row[x >> 1] * 0.7 + rnd() * 0.3 : rnd()) * amp;
-      d[p] = R + n * (R < 128 ? R : 255 - R); d[p + 1] = G + n * (G < 128 ? G : 255 - G); d[p + 2] = B + n * (B < 128 ? B : 255 - B);
-    }
-  }
+  const im = ctx.getImageData(0, 0, w, h);
+  shadePixels(im.data, w, h, filterId, xorshift());
   ctx.putImageData(im, 0, 0);
-  const layer = (draw, op) => {
-    const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w / 4)); c.height = Math.max(1, Math.round(h / 4));
-    draw(c.getContext("2d"), c.width, c.height);
-    ctx.save(); ctx.globalCompositeOperation = op; ctx.imageSmoothingEnabled = true; ctx.drawImage(c, 0, 0, w, h); ctx.restore();
-  };
-  if (f.vignette) layer((c, W, H) => drawVignette(c, W, H, f.vignette), "multiply");
-  if (f.leak && leak) layer((c, W, H) => drawLeak(c, W, H, leak), "screen");
+  drawLayers(ctx, fxLayers(filterId, leak, w, h), w, h);
   return canvas;
-}
-
-// little sample scene (shown in the filter buttons before the camera is live)
-export function sampleScene(ctx, w, h) {
-  const g = ctx.createLinearGradient(0, 0, 0, h); g.addColorStop(0, "#6fc0f0"); g.addColorStop(0.62, "#c4e9fc"); g.addColorStop(0.62, "#3f9a52"); g.addColorStop(1, "#2a6b3a");
-  ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = "#ffd93b"; ctx.fillRect(w * 0.62, h * 0.14, w * 0.2, h * 0.2);
-  ctx.fillStyle = "#ff6b5b"; ctx.fillRect(w * 0.16, h * 0.38, w * 0.26, h * 0.3);
-  ctx.fillStyle = "#17172b"; ctx.fillRect(w * 0.24, h * 0.5, w * 0.1, h * 0.18);
-  ctx.fillStyle = "#fff"; ctx.fillRect(w * 0.1, h * 0.12, w * 0.22, h * 0.07);
 }

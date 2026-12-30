@@ -9,11 +9,11 @@ function canvas(w, h, cls = "") {
   const parts = [];
   const api = {
     r(x, y, ww, hh, c) { parts.push(`<rect x="${x}" y="${y}" width="${ww}" height="${hh}" fill="${c}"/>`); return api; },
-    circle(cx, cy, rad, c) { // rasterised filled circle
+    circle(cx, cy, rad, c, xmin = -1e9, xmax = 1e9) { // rasterised filled circle (optionally only columns xmin..xmax-1)
       for (let y = Math.floor(cy - rad); y <= Math.ceil(cy + rad); y++) {
         let run = null;
         for (let x = Math.floor(cx - rad); x <= Math.ceil(cx + rad) + 1; x++) {
-          const inside = (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= rad * rad;
+          const inside = x >= xmin && x < xmax && (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= rad * rad;
           if (inside && run === null) run = x;
           if (!inside && run !== null) { api.r(run, y, x - run, 1, c); run = null; }
         }
@@ -69,6 +69,35 @@ export function icon(name) {
   else if (name === "dl") c.r(7, 1, 2, 9, W).r(4, 7, 2, 2, W).r(10, 7, 2, 2, W).r(5, 8, 6, 2, W).r(6, 10, 4, 1, W).r(2, 13, 12, 2, W);
   else if (name === "close") for (let i = 0; i < 12; i++) { c.r(2 + i, 2 + i, 2, 2, W); c.r(12 - i, 2 + i, 2, 2, W); }
   return c.svg();
+}
+
+// film look icons for the camera's filter buttons (drawn full-bleed; the round button crops them)
+export function filterIcon(id) {
+  const c = canvas(16, 16, "ficon");
+  if (id === "vivid") {
+    // rainbow + sun on a bright sky
+    c.r(0, 0, 16, 16, "#3cc8ff").r(0, 0, 16, 4, "#1fa8ff");
+    c.circle(12, 4, 2.6, "#ffe14a").r(11, 3, 1, 1, "#fff8c0");
+    [["#ff2d55", 12.5], ["#ff8a00", 11], ["#ffe600", 9.5], ["#22d34a", 8], ["#1e6bff", 6.5], ["#a43cff", 5], ["#3cc8ff", 3.5]]
+      .forEach(([col, r]) => c.circle(7, 17, r, col));
+    c.r(0, 14, 16, 2, "#22d34a").r(0, 15, 16, 1, "#12a83a");
+  } else if (id === "bw") {
+    // half white / half black with a mono lens in the middle
+    c.r(0, 0, 8, 16, "#f4f4f4").r(8, 0, 8, 16, K);
+    c.circle(8, 8, 5.5, "#8a8a8a");
+    c.circle(8, 8, 4.2, K, -1e9, 8).circle(8, 8, 4.2, "#f4f4f4", 8, 1e9);
+    c.circle(8, 8, 2.2, "#4a4a4a").r(6, 6, 1, 1, "#fff").r(9, 9, 1, 1, "#bdbdbd");
+  } else {
+    // dazz: warm disposable film, light-leak streak + sparkle, film strip
+    const bands = ["#ffc46b", "#ffad55", "#ff9142", "#f8733a", "#e85434", "#c93a2e", "#9e2a26", "#74201f"];
+    bands.forEach((b, i) => c.r(0, i * 2, 16, 2, b));
+    for (let i = 0; i < 13; i++) c.r(i - 1, 13 - i, 3, 1, i < 4 ? "rgba(255,240,190,.55)" : "rgba(255,236,170,.8)").r(i, 13 - i, 1, 1, "rgba(255,255,235,.9)");
+    c.r(4, 3, 1, 5, "#fff6d6").r(2, 5, 5, 1, "#fff6d6").r(4, 5, 1, 1, "#fff"); // sparkle
+    c.r(12, 7, 1, 1, "#fff2c0").r(13, 3, 1, 1, "#fff2c0");
+    c.r(0, 12, 16, 4, K);
+    for (let x = 1; x < 16; x += 3) c.r(x, 13, 2, 1, "#ffb347").r(x, 15, 2, 1, "#ffb347");
+  }
+  return c.svg('preserveAspectRatio="xMidYMid slice"');
 }
 
 export function googleIcon() {

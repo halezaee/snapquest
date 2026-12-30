@@ -1,6 +1,6 @@
 // Theme registry. A theme = css/themes/<id>.css (custom properties under
 // :root[data-theme="<id>"]) + js/themes/<id>.js exporting the same art functions:
-//   heroScene(), cameraArt(cls), cameraDeckLabel(shots), developingArt(), icon(name), googleIcon(), logo(a,b), poster{...}
+//   heroScene(), cameraArt(cls), cameraDeckLabel(shots), developingArt(), icon(name), filterIcon(id), googleIcon(), logo(a,b), poster{...}
 // App code only ever calls art("name", ...) and never touches theme colours directly.
 import * as pixel from "./themes/pixel.js";
 

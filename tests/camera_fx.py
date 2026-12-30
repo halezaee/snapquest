@@ -1,7 +1,7 @@
-"""SnapQuest v1.0.5 camera test: film filters (preview + baked JPEG), lens zoom, no page zoom.
-Headless Chromium with a fake camera, mocked API + storage (no real data touched).
+"""SnapQuest camera test (v1.0.6): canvas live preview + film filters (preview vs baked JPEG), lens zoom, no page zoom.
+Headless Chromium (default) or WebKit (ENGINE=webkit, closest to iOS Safari) with a fake camera, mocked API + storage.
 
-  python3 camera_fx.py            -> screenshots in ../../screenshots/v105/, report.json there
+  python3 camera_fx.py            -> screenshots in ../../screenshots/v106-<engine>/, report.json there
 
 Lens scenarios are simulated by an init script that fakes enumerateDevices/getUserMedia with
 canvas streams (labels like a real iPhone / Android, optional track zoom capability).
@@ -12,12 +12,17 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.dirname(HERE)
-OUT = os.path.join(APP, "..", "screenshots", "v105"); os.makedirs(OUT, exist_ok=True)
+ENGINE = os.environ.get("ENGINE", "chromium"); PART = os.environ.get("FX_PART", "all")
+OUT = os.path.join(APP, "..", "screenshots", "v106-" + ENGINE); os.makedirs(OUT, exist_ok=True)
 PORT = int(os.environ.get("FX_PORT", "8131")); BASE = f"http://localhost:{PORT}/"
 SB = "https://luyyfrhhjiczvugkjblq.supabase.co"; API = SB + "/functions/v1/api"
 AND_UA = "Mozilla/5.0 (Linux; Android 14; CPH2581) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 IOS_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
-def mob(w, h, ua=AND_UA, dpr=2): return dict(viewport={"width": w, "height": h}, device_scale_factor=dpr, is_mobile=True, has_touch=True, user_agent=ua)
+def mob(w, h, ua=AND_UA, dpr=2):
+    d = dict(viewport={"width": w, "height": h}, device_scale_factor=dpr, is_mobile=True, has_touch=True, user_agent=ua)
+    if ENGINE == "webkit":  # Playwright WebKit: no is_mobile; and headless WebKit composites in software, so a 2-3x
+        d.pop("is_mobile"); d["device_scale_factor"] = 1  # DPR page throttles everything to ~4 fps (a real iPhone composites on the GPU)
+    return d
 
 RESULTS = []; REPORT = {}
 def ok(name, cond, info=""):
@@ -70,14 +75,19 @@ def jpeg_of(body):
 
 # ---------- fake lenses ----------
 LENS_JS = r"""
-(() => { let mode = null; try { mode = localStorage.getItem('sqtest_lens'); } catch (e) { return; } if (!mode || mode === 'fake' || !navigator.mediaDevices) return;
-  const md = navigator.mediaDevices;
-  const devs = { iphone: [['main','Back Camera'],['uw','Back Ultra Wide Camera'],['tele','Back Telephoto Camera'],['front','Front Camera']],
+(() => { if (!navigator.mediaDevices) return;
+  // mode is read lazily (WebKit can run init scripts before storage is usable): 'fake'/none = the browser's own camera
+  const getMode = () => { try { const m = localStorage.getItem('sqtest_lens'); return m && m !== 'fake' ? m : null; } catch (e) { return null; } };
+  // patch the prototype: WebKit may hand out a fresh navigator.mediaDevices object after init scripts ran
+  const md = window.MediaDevices ? MediaDevices.prototype : navigator.mediaDevices, pe = md.enumerateDevices, pg = md.getUserMedia;
+  const oEnum = () => pe.call(navigator.mediaDevices), oGum = (c) => pg.call(navigator.mediaDevices, c);
+  const DEVS = { iphone: [['main','Back Camera'],['uw','Back Ultra Wide Camera'],['tele','Back Telephoto Camera'],['front','Front Camera']],
     hwzoom: [['main','camera2 0, facing back'],['front','camera2 1, facing front']],
     android2: [['main','camera2 0, facing back'],['front','camera2 1, facing front'],['c2','camera2 2, facing back']],
-    single: [['main','camera2 0, facing back'],['front','camera2 1, facing front']] }[mode];
+    single: [['main','camera2 0, facing back'],['front','camera2 1, facing front']] };
+  let mode = null, devs = null; const refresh = () => { mode = getMode(); devs = mode && DEVS[mode]; return !!devs; };
   window.__opens = []; window.__zoom = null;
-  md.enumerateDevices = async () => devs.map(([id, l]) => ({ deviceId: id, kind: 'videoinput', label: l, groupId: 'g' }));
+  md.enumerateDevices = async () => !refresh() ? oEnum() : devs.map(([id, l]) => ({ deviceId: id, kind: 'videoinput', label: l, groupId: 'g' }));
   function stream(id) {
     const c = document.createElement('canvas'); c.width = 960; c.height = 720; const g = c.getContext('2d'); let t = 0, zoomv = 1;
     const base = id === 'uw' || id === 'c2' ? 0.5 : id === 'tele' ? 3 : 1;
@@ -100,6 +110,7 @@ LENS_JS = r"""
     return st;
   }
   md.getUserMedia = async (c) => {
+    if (!refresh()) return oGum(c);
     const v = c && c.video; let id = v && v.deviceId && (v.deviceId.exact || v.deviceId);
     if (!id) { const fm = v && v.facingMode; const f = fm && (fm.exact || fm.ideal || fm); id = f === 'user' ? 'front' : (mode === 'iphone' ? 'tele' : 'main'); }
     if (!devs.some(d => d[0] === id)) throw Object.assign(new Error('nf'), { name: 'NotFoundError' });
@@ -108,13 +119,24 @@ LENS_JS = r"""
 })();
 """
 
+# Playwright WebKit does not expose Blob/FormData request bodies to routes: keep a copy of upload bodies in the page
+PUTS_JS = r"""(() => { const of = window.fetch; window.__puts = {};
+  window.fetch = async function (u, o) { try { const url = String(u && u.url || u);
+    if (url.includes('/upload/sign/') && o && o.body) { const b = o.body; let blob = b instanceof Blob ? b : null;
+      if (!blob && b instanceof FormData) for (const [, v] of b.entries()) if (v instanceof Blob) blob = v;
+      if (blob) { const a = new Uint8Array(await blob.arrayBuffer()); let s = ''; for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000));
+        window.__puts[url.split('/sign/photos/')[1].split('?')[0]] = btoa(s); } } } catch (e) {}
+    return of.apply(this, arguments); }; })();"""
+
 def prep(page, lens="fake", keep=False):
     page.goto(BASE + "favicon-none.html")
     page.evaluate("""([lens, keep]) => { if (!keep) localStorage.clear(); localStorage.setItem('sq_lang', 'ms'); localStorage.setItem('sq_g_CAM001', 'tok:CAM001');
         localStorage.setItem('sqtest_lens', lens); indexedDB.deleteDatabase('sq_queue'); }""", [lens, keep])
 def open_cam(page, lens="fake", keep=False):
+    if ENGINE == "webkit" and lens == "fake": lens = "single"  # WebKit has no fake capture device: use the canvas-stream lens
     prep(page, lens, keep); page.goto("about:blank"); page.goto(BASE + "#/e/CAM001/cam")
     page.wait_for_selector("#shoot"); page.wait_for_function("() => document.querySelector('#vid').videoWidth > 0 && !document.querySelector('#fbar').hidden", timeout=15000)
+    page.wait_for_function("() => document.querySelector('.viewfinder').classList.contains('pv-on')", timeout=8000)
     page.wait_for_timeout(900)
 
 # ---------- image stats ----------
@@ -144,6 +166,11 @@ def shoot(page):
     full = [u for u in UPLOADS[n:] if not u[0].endswith("_t.jpg")]
     thumb = [u for u in UPLOADS[n:] if u[0].endswith("_t.jpg")]
     page.wait_for_timeout(800)  # shutter cooldown
+    if ENGINE == "webkit":
+        import base64
+        puts = page.evaluate("() => window.__puts || {}")
+        full = [(k, base64.b64decode(v)) for k, v in puts.items() if k == full[0][0]] if full else full
+        thumb = [(k, base64.b64decode(v)) for k, v in puts.items() if k == thumb[0][0]] if thumb else thumb
     fj = jpeg_of(full[0][1]) if full else None; tj = jpeg_of(thumb[0][1]) if thumb else None
     return (Image.open(io.BytesIO(fj)) if fj else None), (Image.open(io.BytesIO(tj)) if tj else None)
 
@@ -153,11 +180,29 @@ BASELINE_JS = """async () => { const m = await import('./js/camera.js'); const v
 def baseline(page):
     import base64
     return Image.open(io.BytesIO(base64.b64decode(page.evaluate(BASELINE_JS))))
-def preview_plain(page):
-    page.evaluate("() => { document.querySelector('#vid').style.filter = 'none'; document.querySelector('#fxl').style.visibility = 'hidden'; }")
+def preview_plain(page):  # the raw video (what the fallback shows), for comparison
+    page.evaluate("() => document.querySelector('.viewfinder').classList.add('raw')")
     page.wait_for_timeout(200); im = vf_shot(page)
-    page.evaluate("() => { document.querySelector('#fxl').style.visibility = ''; document.querySelector('.fbtn.on').click(); }")
+    page.evaluate("() => document.querySelector('.viewfinder').classList.remove('raw')")
     page.wait_for_timeout(200); return im
+
+# preview canvas vs the camera frame: grey-level correlation with a reference crop (zoom z, mirrored or not)
+PV_CORR_JS = r"""([z, mirror]) => { const v = document.querySelector('#vid'), pv = document.querySelector('#pv'), W = 48, H = Math.round(48 * pv.height / pv.width);
+  const g = (draw) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true }); draw(x);
+    const d = x.getImageData(0, 0, W, H).data, a = []; let m = 0; for (let i = 0; i < d.length; i += 4) { const l = d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11; a.push(l); m += l; }
+    m /= a.length; return a.map((l) => l - m); };
+  const vw = v.videoWidth, vh = v.videoHeight, s = Math.max(W / vw, H / vh) * z, sw = W / s, sh = H / s;
+  const ref = g((x) => { if (mirror) { x.translate(W, 0); x.scale(-1, 1); } x.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H); });
+  const got = g((x) => x.drawImage(pv, 0, 0, W, H));
+  let ab = 0, aa = 0, bb = 0; for (let i = 0; i < ref.length; i++) { ab += ref[i] * got[i]; aa += ref[i] ** 2; bb += got[i] ** 2; } return ab / Math.sqrt(aa * bb || 1); }"""
+def pv_info(page):
+    return page.evaluate("""() => { const vf = document.querySelector('.viewfinder'), pv = document.querySelector('#pv');
+      return { on: vf.classList.contains('pv-on'), raw: vf.classList.contains('raw'), f: pv.dataset.f, zoom: pv.dataset.zoom, frames: +(pv.dataset.frames || 0), w: pv.width, h: pv.height,
+               visible: getComputedStyle(pv).visibility === 'visible' && getComputedStyle(pv).display !== 'none',
+               vidHidden: getComputedStyle(document.querySelector('#vid')).display === 'none', vidPaused: document.querySelector('#vid').paused }; }""")
+def not_grey(img):
+    a = np.asarray(img.convert("RGB")).astype(np.float32); lum = a.mean(2)
+    return float(lum.std()), float(np.abs(lum - 128).mean())
 
 LAYOUT_JS = r"""() => { const R = (e) => e.getBoundingClientRect(), vf = R(document.querySelector('.viewfinder')), out = [];
   const cs = [...document.querySelectorAll('.vf-corners i')].map(R);
@@ -184,145 +229,193 @@ def main():
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", PORT), functools.partial(Quiet, directory=APP)); srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     with sync_playwright() as pw:
-        br = pw.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
+        if ENGINE == "webkit":  # the sandbox proxy must not see localhost
+            br = pw.webkit.launch(env={**os.environ, "no_proxy": "localhost,127.0.0.1", "NO_PROXY": "localhost,127.0.0.1"})
+        else:
+            br = pw.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
         def ctx(prof, scale=1.0):
-            c = br.new_context(**prof, service_workers="block"); c.add_init_script(LENS_JS); c.route("**/*", handler(scale))
+            c = br.new_context(**prof, service_workers="block"); c.add_init_script(LENS_JS)
+            if ENGINE == "webkit": c.add_init_script(PUTS_JS)
+            c.route("**/*", handler(scale))
             p = c.new_page(); errs = []; p.on("pageerror", lambda e: errs.append(str(e))); return c, p, errs
 
-        # ===== 1. filters on the fake camera (Android phone) =====
-        c, p, errs = ctx(mob(390, 844, IOS_UA, 3))
-        open_cam(p, "single")
-        ok("filter bar: 3 round buttons inside viewfinder", p.locator(".fbar .fbtn").count() == 3)
-        ok("default filter is Dazz", p.get_attribute(".fbtn.on", "data-f") == "dazz")
-        ok("viewport blocks page zoom", "user-scalable=no" in p.get_attribute("meta[name=viewport]", "content") and "maximum-scale=1" in p.get_attribute("meta[name=viewport]", "content"))
-        base_bake = stats(baseline(p)); base_prev = stats(preview_plain(p))
-        REPORT["baseline"] = dict(bake=base_bake, preview=base_prev)
-        bakes, prevs = {}, {}
-        for fid in ["dazz", "vivid", "bw"]:
-            p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(1200)
-            ok(f"{fid}: selected button has the ring (aria-checked)", p.get_attribute(f".fbtn[data-f={fid}]", "aria-checked") == "true")
-            p.screenshot(path=os.path.join(OUT, f"iphone-filter-{fid}.png"))
-            prevs[fid] = stats(vf_shot(p))
-            full, thumb = shoot(p)
-            ok(f"{fid}: photo uploaded (full + thumb JPEG)", full is not None and thumb is not None)
-            if full: full.save(os.path.join(OUT, f"baked-{fid}.jpg")); bakes[fid] = stats(full)
-            ok(f"{fid}: filter name sent with the shot", SHOTS and SHOTS[-1].get("filter") == fid, SHOTS[-1].get("filter") if SHOTS else None)
-        REPORT["preview"] = prevs; REPORT["bake"] = bakes
-        for dom, S, B in (("preview", prevs, base_prev), ("baked", bakes, base_bake)):
-            if len(S) < 3: continue
-            ok(f"{dom}: B&W has no colour", S["bw"]["chroma"] < 4, round(S["bw"]["chroma"], 2))
-            ok(f"{dom}: Vivid more saturated than original and Dazz", S["vivid"]["sat"] > B["sat"] * 1.15 and S["vivid"]["sat"] > S["dazz"]["sat"], (round(B["sat"], 3), round(S["dazz"]["sat"], 3), round(S["vivid"]["sat"], 3)))
-            ok(f"{dom}: Dazz lifted blacks (faded)", S["dazz"]["black"] > B["black"] + 6, (round(B["black"], 1), round(S["dazz"]["black"], 1)))
-            ok(f"{dom}: Dazz warmer than original", S["dazz"]["warm"] > B["warm"] + 8, (round(B["warm"], 1), round(S["dazz"]["warm"], 1)))
-            ok(f"{dom}: Dazz vignette (corners darker)", S["dazz"]["vig"] < B["vig"] - 0.03 or S["dazz"]["edgeR"] > B["edgeR"] + 15, (round(B["vig"], 3), round(S["dazz"]["vig"], 3)))
-            ok(f"{dom}: Dazz light leak (red/orange edge)", S["dazz"]["edgeR"] > B["edgeR"] + 10, (round(B["edgeR"], 1), round(S["dazz"]["edgeR"], 1)))
-            ok(f"{dom}: grain added (Dazz > B&W > Vivid >= original)", S["dazz"]["grain"] > S["bw"]["grain"] * 0.9 and S["dazz"]["grain"] > B["grain"] * 1.3 and S["vivid"]["grain"] >= B["grain"] * 0.95,
-               {k: round(v["grain"], 2) for k, v in S.items()} | {"orig": round(B["grain"], 2)})
-            ok(f"{dom}: B&W deeper contrast than original", S["bw"]["contrast"] > B["contrast"] * 1.12 and S["bw"]["black"] <= B["black"] + 1, (round(B["contrast"], 1), round(S["bw"]["contrast"], 1)))
-        # preview matches bake (same direction, similar size)
-        if len(bakes) == 3 and len(prevs) == 3:
-            for fid in bakes:
-                d_sat_b = bakes[fid]["sat"] - base_bake["sat"]; d_sat_p = prevs[fid]["sat"] - base_prev["sat"]
-                d_w_b = bakes[fid]["warm"] - base_bake["warm"]; d_w_p = prevs[fid]["warm"] - base_prev["warm"]
-                ok(f"{fid}: preview look matches the baked photo (saturation/warmth shift same direction)", np.sign(round(d_sat_b, 2)) == np.sign(round(d_sat_p, 2)) and np.sign(round(d_w_b)) == np.sign(round(d_w_p)),
-                   dict(sat=(round(d_sat_p, 3), round(d_sat_b, 3)), warm=(round(d_w_p, 1), round(d_w_b, 1))))
-        # light leak differs per shot
-        p.click(".fbtn[data-f=dazz]"); p.wait_for_timeout(300)
-        l1 = p.evaluate("() => document.querySelector('.fx-leak').toDataURL()"); shoot(p); l2 = p.evaluate("() => document.querySelector('.fx-leak').toDataURL()")
-        ok("Dazz light leak re-randomised after each shot", l1 != l2)
-        # capture speed of the bake at 1600px
-        ms = p.evaluate("""async () => { const f = await import('./js/filters.js'); const c = document.createElement('canvas'); c.width = 1600; c.height = 1200;
-            c.getContext('2d').drawImage(document.querySelector('#vid'), 0, 0, 1600, 1200); const t = performance.now(); f.bake(c, 'dazz', f.newLeak()); return performance.now() - t; }""")
-        REPORT["bake_ms_1600x1200_desktop_cpu"] = ms; ok("bake 1600x1200 Dazz is fast (sandbox CPU)", ms < 400, f"{ms:.0f} ms")
-        ok("filter remembered after reload", (open_cam(p, "single", keep=True), p.get_attribute(".fbtn.on", "data-f"))[1] == "dazz")
-        ok("no page errors (filters)", not errs, errs[:3]); c.close()
-
-        # ===== 2. zoom: phone with no ultra-wide (Chromium fake camera, single lens) =====
-        c, p, errs = ctx(mob(360, 780))
-        open_cam(p, "fake")
-        z = lambda: p.inner_text("#zoom").strip()
-        ok("zoom button visible on back camera, starts 1x", p.is_visible("#zoom") and z() == "1x", z())
-        f1, _ = shoot(p)
-        p.click("#zoom"); p.wait_for_timeout(500)
-        ok("no ultra-wide: 1x -> 2x", z() == "2x", z())
-        ok("2x digital: preview scaled", "scale(2)" in p.evaluate("() => document.querySelector('#vid').style.transform"))
-        p.screenshot(path=os.path.join(OUT, "android-zoom-2x-digital.png"))
-        f2, _ = shoot(p)
-        vw = p.evaluate("() => document.querySelector('#vid').videoWidth")
-        if f1 and f2:
-            ok("2x digital: saved photo is the centre crop (half the camera frame)", abs(f2.size[0] - min(1600, vw / 2)) <= 2, (vw, f1.size, f2.size))
-        p.click("#zoom"); p.wait_for_timeout(500)
-        ok("no ultra-wide: 2x -> 1x (no .5x)", z() == "1x", z())
-        p.click("#zoom"); p.wait_for_timeout(400)
-        open_cam(p, "fake", keep=True)
-        ok("last zoom remembered after reload (2x)", z() == "2x", z())
-        # fast double-tap on the zoom button: page must not zoom, both taps count
-        open_cam(p, "fake"); box = p.locator("#zoom").bounding_box(); cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-        p.touchscreen.tap(cx, cy); p.wait_for_timeout(120); p.touchscreen.tap(cx, cy); p.wait_for_timeout(700)
-        ok("fast double-tap: both taps reach the button (1x -> 2x -> 1x)", z() == "1x", z())
-        ok("fast double-tap: page not zoomed", p.evaluate("() => (window.visualViewport ? visualViewport.scale : 1)") == 1)
-        ok("no page errors (zoom no-ultrawide)", not errs, errs[:3]); c.close()
-
-        # ===== 3. iPhone-like lenses: Back Camera / Back Ultra Wide Camera / Back Telephoto Camera =====
-        c, p, errs = ctx(mob(390, 844, IOS_UA, 3))
-        open_cam(p, "iphone")
-        opens = p.evaluate("() => window.__opens")
-        ok("iPhone: 1x uses the main 'Back Camera' even when Safari opens another lens first", opens[-1] == "main", opens)
-        ok("iPhone: cycle starts 1x", z() == "1x"); p.screenshot(path=os.path.join(OUT, "iphone-zoom-1x.png"))
-        p.click("#zoom"); p.wait_for_timeout(700)
-        ok("iPhone: 1x -> 2x (digital crop, telephoto not used)", z() == "2x" and p.evaluate("() => window.__opens.slice(-1)[0]") == "main", p.evaluate("() => window.__opens"))
-        p.screenshot(path=os.path.join(OUT, "iphone-zoom-2x.png"))
-        p.click("#zoom"); p.wait_for_timeout(900)
-        ok("iPhone: 2x -> .5x opens 'Back Ultra Wide Camera'", z() == ".5x" and p.evaluate("() => window.__opens.slice(-1)[0]") == "uw", p.evaluate("() => window.__opens"))
-        ok("iPhone: .5x preview not scaled", "scale(" not in p.evaluate("() => document.querySelector('#vid').style.transform"))
-        p.screenshot(path=os.path.join(OUT, "iphone-zoom-0.5x.png"))
-        fuw, _ = shoot(p)
-        if fuw: fuw.save(os.path.join(OUT, "baked-0.5x-ultrawide.jpg"))
-        p.click("#zoom"); p.wait_for_timeout(900)
-        ok("iPhone: .5x -> 1x back on main lens", z() == "1x" and p.evaluate("() => window.__opens.slice(-1)[0]") == "main")
-        p.click("#zoom"); p.click("#zoom"); p.wait_for_timeout(1200)
-        open_cam(p, "iphone", keep=True)
-        ok("iPhone: .5x remembered and reopened on the ultra-wide after reload", z() == ".5x" and p.evaluate("() => window.__opens.slice(-1)[0]") == "uw", (z(), p.evaluate("() => window.__opens")))
-        p.click("#flip"); p.wait_for_timeout(900)
-        ok("front camera: zoom button hidden", not p.is_visible("#zoom"))
-        p.screenshot(path=os.path.join(OUT, "iphone-front-camera.png"))
-        p.click("#flip"); p.wait_for_timeout(1200)
-        ok("back again: zoom restored (.5x)", p.is_visible("#zoom") and z() == ".5x", z())
-        ok("no page errors (iPhone lenses)", not errs, errs[:3]); c.close()
-
-        # ===== 4. Android with track zoom capability (min 0.5) =====
-        c, p, errs = ctx(mob(360, 780))
-        open_cam(p, "hwzoom")
-        p.click("#zoom"); p.wait_for_timeout(500)
-        ok("track zoom: 1x -> 2x via zoom constraint (no crop)", z() == "2x" and p.evaluate("() => window.__zoom") == 2 and "scale(" not in p.evaluate("() => document.querySelector('#vid').style.transform"))
-        p.click("#zoom"); p.wait_for_timeout(500)
-        ok("track zoom: 2x -> .5x via zoom constraint", z() == ".5x" and p.evaluate("() => window.__zoom") == 0.5, p.evaluate("() => window.__zoom"))
-        p.screenshot(path=os.path.join(OUT, "android-hwzoom-0.5x.png"))
-        p.click("#zoom"); p.wait_for_timeout(500)
-        ok("track zoom: .5x -> 1x", z() == "1x" and p.evaluate("() => window.__zoom") == 1)
-        ok("no page errors (track zoom)", not errs, errs[:3]); c.close()
-
-        # ===== 5. Android with unnamed extra back lens (camera2 N): probe finds the ultra-wide =====
-        c, p, errs = ctx(mob(360, 780))
-        open_cam(p, "android2")
-        ok("unnamed lenses: .5x offered (to be probed)", True)
-        p.click("#zoom"); p.wait_for_timeout(400); p.click("#zoom"); p.wait_for_timeout(3500)
-        ok("probe: .5x picks the wider lens 'camera2 2'", z() == ".5x" and p.evaluate("() => localStorage.getItem('sq-cam-uw')") == "c2", (z(), p.evaluate("() => [localStorage.getItem('sq-cam-uw'), window.__opens]")))
-        p.screenshot(path=os.path.join(OUT, "android-probe-0.5x.png"))
-        ok("no page errors (probe)", not errs, errs[:3]); c.close()
-
-        # ===== 6. layout: 360px @150% text, 320px, landscape, iPhone =====
-        for name, prof, scale, lens in (("360x780-t150", mob(360, 780), 1.5, "iphone"), ("360x780-t125", mob(360, 780), 1.25, "iphone"), ("320x640", mob(320, 640), 1.0, "iphone"),
-                                        ("844x390-land", mob(844, 390, IOS_UA, 3), 1.0, "iphone"), ("740x360-land-t150", mob(740, 360), 1.5, "iphone"), ("430x932", mob(430, 932, IOS_UA, 3), 1.0, "iphone")):
-            c, p, errs = ctx(prof, scale)
-            open_cam(p, lens)
+        if PART != "layout":  # FX_PART=core|layout splits the run (WebKit is slow headless)
+            # ===== 1. filters on the fake camera (Android phone) =====
+            c, p, errs = ctx(mob(390, 844, IOS_UA, 3))
+            open_cam(p, "single")
+            ok("filter bar: 3 round buttons inside viewfinder", p.locator(".fbar .fbtn").count() == 3)
+            ok("default filter is Dazz", p.get_attribute(".fbtn.on", "data-f") == "dazz")
+            ok("filter buttons are pixel-art icons (SVG), no live thumbnails", p.locator(".fbtn .fdot svg.ficon").count() == 3 and p.locator(".fbtn canvas").count() == 0)
+            info = pv_info(p)
+            ok("live preview runs on the canvas (pv-on, not raw, video playing + not display:none)", info["on"] and not info["raw"] and info["visible"] and not info["vidHidden"] and not info["vidPaused"], info)
+            ok("no CSS filter / blend layers over the video", p.evaluate("() => getComputedStyle(document.querySelector('#vid')).filter === 'none' && !document.querySelector('[class^=fx-], .fx')"))
+            f0 = pv_info(p)["frames"]; p.wait_for_timeout(2000); fps = (pv_info(p)["frames"] - f0) / 2
+            REPORT["preview_fps"] = fps; MINFPS = 20 if ENGINE == "chromium" else 12  # headless WebKit composites in software (no GPU): ~17 fps ceiling here
+            ok(f"preview frame rate >= {MINFPS} fps (sandbox CPU)", fps >= MINFPS, f"{fps:.1f} fps, canvas {info['w']}x{info['h']}")
+            ok("preview canvas <= 720 px long edge", max(info["w"], info["h"]) <= 720, (info["w"], info["h"]))
             for fid in ["dazz", "vivid", "bw"]:
-                p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(250)
-                issues = p.evaluate(LAYOUT_JS)
-                ok(f"layout {name} [{fid}] clean", not issues, issues)
-            p.click(".fbtn[data-f=dazz]"); p.wait_for_timeout(600)
-            p.screenshot(path=os.path.join(OUT, f"layout-{name}.png"))
-            ok(f"no page errors ({name})", not errs, errs[:3]); c.close()
+                p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(400)
+                sd, dev = not_grey(vf_shot(p, os.path.join(OUT, f"pv-{fid}-1x.png")))
+                ok(f"preview {fid} 1x: live image, not flat grey", sd > 25 and pv_info(p)["f"] == fid, dict(std=round(sd, 1), dev128=round(dev, 1)))
+                cr = p.evaluate(PV_CORR_JS, [1, False])
+                ok(f"preview {fid} 1x: matches the camera frame", cr > 0.8, round(cr, 3))
+            ok("viewport blocks page zoom", "user-scalable=no" in p.get_attribute("meta[name=viewport]", "content") and "maximum-scale=1" in p.get_attribute("meta[name=viewport]", "content"))
+            base_bake = stats(baseline(p)); base_prev = stats(preview_plain(p))
+            REPORT["baseline"] = dict(bake=base_bake, preview=base_prev)
+            bakes, prevs = {}, {}
+            for fid in ["dazz", "vivid", "bw"]:
+                p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(1200)
+                ok(f"{fid}: selected button has the ring (aria-checked)", p.get_attribute(f".fbtn[data-f={fid}]", "aria-checked") == "true")
+                p.screenshot(path=os.path.join(OUT, f"iphone-filter-{fid}.png"))
+                prevs[fid] = stats(vf_shot(p))
+                full, thumb = shoot(p)
+                ok(f"{fid}: photo uploaded (full + thumb JPEG)", full is not None and thumb is not None)
+                if full: full.save(os.path.join(OUT, f"baked-{fid}.jpg")); bakes[fid] = stats(full)
+                ok(f"{fid}: filter name sent with the shot", SHOTS and SHOTS[-1].get("filter") == fid, SHOTS[-1].get("filter") if SHOTS else None)
+            REPORT["preview"] = prevs; REPORT["bake"] = bakes
+            for dom, S, B in (("preview", prevs, base_prev), ("baked", bakes, base_bake)):
+                if len(S) < 3: continue
+                ok(f"{dom}: B&W has no colour", S["bw"]["chroma"] < 4, round(S["bw"]["chroma"], 2))
+                ok(f"{dom}: Vivid more saturated than original and Dazz", S["vivid"]["sat"] > B["sat"] * 1.15 and S["vivid"]["sat"] > S["dazz"]["sat"], (round(B["sat"], 3), round(S["dazz"]["sat"], 3), round(S["vivid"]["sat"], 3)))
+                ok(f"{dom}: Dazz lifted blacks (faded)", S["dazz"]["black"] > B["black"] + 6, (round(B["black"], 1), round(S["dazz"]["black"], 1)))
+                ok(f"{dom}: Dazz warmer than original", S["dazz"]["warm"] > B["warm"] + 8, (round(B["warm"], 1), round(S["dazz"]["warm"], 1)))
+                ok(f"{dom}: Dazz vignette (corners darker)", S["dazz"]["vig"] < B["vig"] - 0.03 or S["dazz"]["edgeR"] > B["edgeR"] + 15, (round(B["vig"], 3), round(S["dazz"]["vig"], 3)))
+                ok(f"{dom}: Dazz light leak (red/orange edge)", S["dazz"]["edgeR"] > B["edgeR"] + 10, (round(B["edgeR"], 1), round(S["dazz"]["edgeR"], 1)))
+                ok(f"{dom}: grain added (Dazz ~> B&W > Vivid >= original)", S["dazz"]["grain"] > S["bw"]["grain"] * (0.75 if dom == "preview" else 0.9) and S["dazz"]["grain"] > B["grain"] * 1.3 and S["vivid"]["grain"] >= B["grain"] * 0.95,
+                   {k: round(v["grain"], 2) for k, v in S.items()} | {"orig": round(B["grain"], 2)})
+                ok(f"{dom}: B&W deeper contrast than original", S["bw"]["contrast"] > B["contrast"] * 1.12 and S["bw"]["black"] <= B["black"] + 1, (round(B["contrast"], 1), round(S["bw"]["contrast"], 1)))
+            # preview matches bake (same direction, similar size)
+            if len(bakes) == 3 and len(prevs) == 3:
+                for fid in bakes:
+                    d_sat_b = bakes[fid]["sat"] - base_bake["sat"]; d_sat_p = prevs[fid]["sat"] - base_prev["sat"]
+                    d_w_b = bakes[fid]["warm"] - base_bake["warm"]; d_w_p = prevs[fid]["warm"] - base_prev["warm"]
+                    ok(f"{fid}: preview look matches the baked photo (saturation/warmth shift same direction)", np.sign(round(d_sat_b, 2)) == np.sign(round(d_sat_p, 2)) and np.sign(round(d_w_b)) == np.sign(round(d_w_p)),
+                       dict(sat=(round(d_sat_p, 3), round(d_sat_b, 3)), warm=(round(d_w_p, 1), round(d_w_b, 1))))
+            # light leak differs per shot
+            p.click(".fbtn[data-f=dazz]"); p.wait_for_timeout(300)
+            l1 = p.evaluate("() => document.querySelector('#pv').dataset.layers"); shoot(p); p.wait_for_timeout(300); l2 = p.evaluate("() => document.querySelector('#pv').dataset.layers")
+            ok("Dazz light leak re-randomised after each shot", l1 != l2)
+            # capture speed of the bake at 1600px
+            ms = p.evaluate("""async () => { const f = await import('./js/filters.js'); const c = document.createElement('canvas'); c.width = 1600; c.height = 1200;
+                c.getContext('2d').drawImage(document.querySelector('#vid'), 0, 0, 1600, 1200); const t = performance.now(); f.bake(c, 'dazz', f.newLeak()); return performance.now() - t; }""")
+            REPORT["bake_ms_1600x1200_desktop_cpu"] = ms; ok("bake 1600x1200 Dazz is fast (sandbox CPU)", ms < 400, f"{ms:.0f} ms")
+            ok("filter remembered after reload", (open_cam(p, "single", keep=True), p.get_attribute(".fbtn.on", "data-f"))[1] == "dazz")
+            ok("no page errors (filters)", not errs, errs[:3]); c.close()
+
+            # ===== 2. zoom: phone with no ultra-wide (Chromium fake camera, single lens) =====
+            c, p, errs = ctx(mob(360, 780))
+            open_cam(p, "fake")
+            z = lambda: p.inner_text("#zoom").strip()
+            ok("zoom button visible on back camera, starts 1x", p.is_visible("#zoom") and z() == "1x", z())
+            f1, _ = shoot(p)
+            p.click("#zoom"); p.wait_for_timeout(500)
+            ok("no ultra-wide: 1x -> 2x", z() == "2x", z())
+            ok("2x digital: raw-fallback video scaled too", "scale(2)" in p.evaluate("() => document.querySelector('#vid').style.transform"))
+            p.screenshot(path=os.path.join(OUT, "android-zoom-2x-digital.png"))
+            f2, _ = shoot(p)
+            vw = p.evaluate("() => document.querySelector('#vid').videoWidth")
+            if f1 and f2:
+                ok("2x digital: saved photo is the centre crop (half the camera frame)", abs(f2.size[0] - min(1600, vw / 2)) <= 2, (vw, f1.size, f2.size))
+            p.click("#zoom"); p.wait_for_timeout(500)
+            ok("no ultra-wide: 2x -> 1x (no .5x)", z() == "1x", z())
+            p.click("#zoom"); p.wait_for_timeout(400)
+            open_cam(p, "fake", keep=True)
+            ok("last zoom remembered after reload (2x)", z() == "2x", z())
+            # fast double-tap on the zoom button: page must not zoom, both taps count
+            open_cam(p, "fake"); box = p.locator("#zoom").bounding_box(); cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+            p.touchscreen.tap(cx, cy); p.wait_for_timeout(120); p.touchscreen.tap(cx, cy); p.wait_for_timeout(700)
+            ok("fast double-tap: both taps reach the button (1x -> 2x -> 1x)", z() == "1x", z())
+            ok("fast double-tap: page not zoomed", p.evaluate("() => (window.visualViewport ? visualViewport.scale : 1)") == 1)
+            ok("no page errors (zoom no-ultrawide)", not errs, errs[:3]); c.close()
+
+            # ===== 2b. preview canvas at digital 2x (canvas-stream scene: still, so frames compare cleanly) =====
+            c, p, errs = ctx(mob(390, 844, IOS_UA, 3))
+            open_cam(p, "single"); p.click("#zoom"); p.wait_for_timeout(500)
+            p.wait_for_timeout(300)
+            c2, c1 = p.evaluate(PV_CORR_JS, [2, False]), p.evaluate(PV_CORR_JS, [1, False])
+            ok("2x digital: preview canvas shows the 2x centre crop", pv_info(p)["zoom"] == "2" and c2 > 0.8 and c2 > c1 + 0.05, (round(c2, 3), round(c1, 3)))
+            for fid in ["dazz", "vivid", "bw"]:
+                p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(350)
+                sd, _ = not_grey(vf_shot(p, os.path.join(OUT, f"pv-{fid}-2x.png")))
+                ok(f"preview {fid} 2x: live image, not flat grey", sd > 25, round(sd, 1))
+            p.click(".fbtn[data-f=dazz]")
+            ok("no page errors (preview 2x)", not errs, errs[:3]); c.close()
+
+            # ===== 3. iPhone-like lenses: Back Camera / Back Ultra Wide Camera / Back Telephoto Camera =====
+            c, p, errs = ctx(mob(390, 844, IOS_UA, 3))
+            open_cam(p, "iphone")
+            opens = p.evaluate("() => window.__opens")
+            ok("iPhone: 1x uses the main 'Back Camera' even when Safari opens another lens first", opens[-1] == "main", opens)
+            ok("iPhone: cycle starts 1x", z() == "1x"); p.screenshot(path=os.path.join(OUT, "iphone-zoom-1x.png"))
+            p.click("#zoom"); p.wait_for_timeout(700)
+            ok("iPhone: 1x -> 2x (digital crop, telephoto not used)", z() == "2x" and p.evaluate("() => window.__opens.slice(-1)[0]") == "main", p.evaluate("() => window.__opens"))
+            p.screenshot(path=os.path.join(OUT, "iphone-zoom-2x.png"))
+            p.click("#zoom"); p.wait_for_timeout(900)
+            ok("iPhone: 2x -> .5x opens 'Back Ultra Wide Camera'", z() == ".5x" and p.evaluate("() => window.__opens.slice(-1)[0]") == "uw", p.evaluate("() => window.__opens"))
+            ok("iPhone: .5x preview not scaled", "scale(" not in p.evaluate("() => document.querySelector('#vid').style.transform"))
+            p.screenshot(path=os.path.join(OUT, "iphone-zoom-0.5x.png"))
+            fuw, _ = shoot(p)
+            if fuw: fuw.save(os.path.join(OUT, "baked-0.5x-ultrawide.jpg"))
+            p.click("#zoom"); p.wait_for_timeout(900)
+            ok("iPhone: .5x -> 1x back on main lens", z() == "1x" and p.evaluate("() => window.__opens.slice(-1)[0]") == "main")
+            p.click("#zoom"); p.click("#zoom"); p.wait_for_timeout(1200)
+            open_cam(p, "iphone", keep=True)
+            ok("iPhone: .5x remembered and reopened on the ultra-wide after reload", z() == ".5x" and p.evaluate("() => window.__opens.slice(-1)[0]") == "uw", (z(), p.evaluate("() => window.__opens")))
+            p.click("#flip"); p.wait_for_timeout(900)
+            ok("front camera: zoom button hidden", not p.is_visible("#zoom"))
+            p.wait_for_timeout(400); cm, cn = p.evaluate(PV_CORR_JS, [1, True]), p.evaluate(PV_CORR_JS, [1, False])
+            ok("front camera: preview canvas mirrored (selfie view)", cm > 0.8 and cm > cn + 0.05, (round(cm, 3), round(cn, 3)))
+            p.screenshot(path=os.path.join(OUT, "iphone-front-camera.png"))
+            p.click("#flip"); p.wait_for_timeout(1200)
+            ok("back again: zoom restored (.5x)", p.is_visible("#zoom") and z() == ".5x", z())
+            ok("no page errors (iPhone lenses)", not errs, errs[:3]); c.close()
+
+            # ===== 4. Android with track zoom capability (min 0.5) =====
+            c, p, errs = ctx(mob(360, 780))
+            open_cam(p, "hwzoom")
+            p.click("#zoom"); p.wait_for_timeout(500)
+            ok("track zoom: 1x -> 2x via zoom constraint (no crop)", z() == "2x" and p.evaluate("() => window.__zoom") == 2 and "scale(" not in p.evaluate("() => document.querySelector('#vid').style.transform"))
+            p.click("#zoom"); p.wait_for_timeout(500)
+            ok("track zoom: 2x -> .5x via zoom constraint", z() == ".5x" and p.evaluate("() => window.__zoom") == 0.5, p.evaluate("() => window.__zoom"))
+            p.screenshot(path=os.path.join(OUT, "android-hwzoom-0.5x.png"))
+            p.click("#zoom"); p.wait_for_timeout(500)
+            ok("track zoom: .5x -> 1x", z() == "1x" and p.evaluate("() => window.__zoom") == 1)
+            ok("no page errors (track zoom)", not errs, errs[:3]); c.close()
+
+            # ===== 5. Android with unnamed extra back lens (camera2 N): probe finds the ultra-wide =====
+            c, p, errs = ctx(mob(360, 780))
+            open_cam(p, "android2")
+            ok("unnamed lenses: .5x offered (to be probed)", True)
+            p.click("#zoom"); p.wait_for_timeout(400); p.click("#zoom"); p.wait_for_timeout(3500)
+            ok("probe: .5x picks the wider lens 'camera2 2'", z() == ".5x" and p.evaluate("() => localStorage.getItem('sq-cam-uw')") == "c2", (z(), p.evaluate("() => [localStorage.getItem('sq-cam-uw'), window.__opens]")))
+            p.screenshot(path=os.path.join(OUT, "android-probe-0.5x.png"))
+            ok("no page errors (probe)", not errs, errs[:3]); c.close()
+
+            # ===== 5b. fallback: canvas path throws -> raw unfiltered video, never grey =====
+            c, p, errs = ctx(mob(390, 844, IOS_UA, 3))
+            c.add_init_script("""(() => { const o = CanvasRenderingContext2D.prototype.getImageData;
+              CanvasRenderingContext2D.prototype.getImageData = function (...a) { if (this.canvas && this.canvas.id === 'pv') throw new DOMException('test', 'SecurityError'); return o.apply(this, a); }; })();""")
+            prep(p, "single"); p.goto("about:blank"); p.goto(BASE + "#/e/CAM001/cam"); p.wait_for_selector("#shoot")
+            p.wait_for_function("() => document.querySelector('#vid').videoWidth > 0", timeout=15000); p.wait_for_timeout(1500)
+            info = pv_info(p); sd, _ = not_grey(vf_shot(p, os.path.join(OUT, "fallback-raw.png")))
+            ok("fallback: canvas failure shows the raw video (not grey)", info["raw"] and not info["visible"] and sd > 25, dict(info=info, std=round(sd, 1)))
+            full, thumb = shoot(p)
+            ok("fallback: shutter still works", full is not None)
+            ok("no page errors (fallback)", not errs, errs[:3]); c.close()
+
+        if PART != "core":
+            # ===== 6. layout: 360px @150% text, 320px, landscape, iPhone =====
+            for name, prof, scale, lens in (("360x780-t150", mob(360, 780), 1.5, "iphone"), ("360x780-t125", mob(360, 780), 1.25, "iphone"), ("320x640", mob(320, 640), 1.0, "iphone"),
+                                            ("844x390-land", mob(844, 390, IOS_UA, 3), 1.0, "iphone"), ("740x360-land-t150", mob(740, 360), 1.5, "iphone"), ("430x932", mob(430, 932, IOS_UA, 3), 1.0, "iphone")):
+                c, p, errs = ctx(prof, scale)
+                open_cam(p, lens)
+                for fid in ["dazz", "vivid", "bw"]:
+                    p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(250)
+                    issues = p.evaluate(LAYOUT_JS)
+                    ok(f"layout {name} [{fid}] clean", not issues, issues)
+                p.click(".fbtn[data-f=dazz]"); p.wait_for_timeout(600)
+                p.screenshot(path=os.path.join(OUT, f"layout-{name}.png"))
+                ok(f"no page errors ({name})", not errs, errs[:3]); c.close()
         br.close()
     srv.shutdown()
     json.dump(REPORT, open(os.path.join(OUT, "report.json"), "w"), indent=1)

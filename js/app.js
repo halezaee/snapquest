@@ -2,7 +2,8 @@ import { t, getLang, setLang, fmtDateTime, fmtTime, fmtDate } from "./i18n.js";
 import { applyTheme, art } from "./theme.js";
 import { sb, call, currentUser, displayName, toEmail, guestToken, setGuestToken, clearGuestToken } from "./api.js";
 import { Camera, fromFile, isTouch, click } from "./camera.js";
-import { FILTERS, DEFAULT_FILTER, getFilter, cssFilter, bake, newLeak, drawLeak, drawVignette, drawNoise, sampleScene } from "./filters.js";
+import { FILTERS, DEFAULT_FILTER, newLeak } from "./filters.js";
+import { Preview } from "./preview.js";
 import { enqueue, pending, flush } from "./queue.js";
 import { PUBLIC_BASE, SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 
@@ -602,11 +603,11 @@ async function viewCamera(code) {
         <div class="counter" aria-live="polite"><b id="cnt">${String(Math.max(0, left)).padStart(2, "0")}</b><span>${t("shots_left")}</span></div>
       </div>
       <div class="viewfinder">
-        <video id="vid" playsinline muted autoplay></video>
-        <div class="fx" id="fxl" aria-hidden="true"><div class="fx-mult"></div><div class="fx-screen"></div><div class="fx-grain"></div><canvas class="fx-vig"></canvas><canvas class="fx-leak"></canvas></div>
+        <video id="vid" playsinline webkit-playsinline muted autoplay></video>
+        <canvas class="pv" id="pv" aria-hidden="true"></canvas>
         <div class="vf-corners"><i></i><i></i><i></i><i></i></div>
         <div class="fbar" id="fbar" role="radiogroup" aria-label="${t("filter")}">
-          ${FILTERS.map((f) => `<button type="button" class="fbtn" role="radio" aria-checked="false" data-f="${f.id}"><span class="fdot"><canvas width="72" height="72"></canvas></span><span class="flbl">${esc(f.label)}</span></button>`).join("")}
+          ${FILTERS.map((f) => `<button type="button" class="fbtn" role="radio" aria-checked="false" data-f="${f.id}"><span class="fdot">${art("filterIcon", f.id)}</span><span class="flbl">${esc(f.label)}</span></button>`).join("")}
         </div>
         <div class="flashfx" id="fx"></div>
         <div class="cam-q" id="qstat" hidden></div>
@@ -629,54 +630,17 @@ async function viewCamera(code) {
   const setCount = () => { $("#cnt").textContent = String(Math.max(0, left)).padStart(2, "0"); shoot.disabled = left <= 0 || st.event.ended; };
   const showMsg = (html) => { vmsg.hidden = false; vmsg.innerHTML = html; $("#fbar").hidden = true; };
 
-  // ---- film filters: live preview layers + button thumbnails; the same look is baked into the photo ----
+  // ---- film filters: live canvas preview (same pixel pipeline as the baked photo) + icon buttons ----
   let filterId = localStorage.getItem("sq-cam-filter"); if (!FILTERS.some((f) => f.id === filterId)) filterId = DEFAULT_FILTER;
   let leak = newLeak();
-  const vid = $("#vid"), fxl = $("#fxl");
-  const drawFxCanvas = (sel, fn) => {
-    const c = fxl.querySelector(sel), r = fxl.getBoundingClientRect();
-    c.width = 120; c.height = Math.max(40, Math.round(120 * (r.height || 160) / (r.width || 120)));
-    fn(c.getContext("2d"), c.width, c.height);
-  };
-  const grainTile = {};
+  const preview = new Preview($("#vid"), $("#pv"), $(".viewfinder"), () => ({ filterId, leak, zoom: cam.digital || 1, mirror: cam.facing === "user" }));
   const setFilter = (id) => {
-    filterId = id; const f = getFilter(id);
+    filterId = id;
     try { localStorage.setItem("sq-cam-filter", id); } catch {}
-    vid.style.filter = vid.style.webkitFilter = cssFilter(f);
-    fxl.dataset.f = id;
-    const m = fxl.querySelector(".fx-mult"), sc = fxl.querySelector(".fx-screen");
-    m.hidden = !f.mult; if (f.mult) m.style.background = `rgb(${f.mult})`;
-    sc.hidden = !f.screen; if (f.screen) sc.style.background = `rgb(${f.screen})`;
-    if (!grainTile[id]) { const c = document.createElement("canvas"); c.width = c.height = 160; drawNoise(c.getContext("2d"), 160, 160, f.grain, f.clump); grainTile[id] = c.toDataURL(); }
-    const gl = fxl.querySelector(".fx-grain"), gs = Math.round(160 * 1.5 / Math.max(1, devicePixelRatio || 1)); // ~1.5 device px per grain, like the photo seen full screen
-    gl.style.backgroundImage = `url(${grainTile[id]})`; gl.style.backgroundSize = `${gs}px ${gs}px`;
-    fxl.querySelector(".fx-vig").hidden = !f.vignette; if (f.vignette) drawFxCanvas(".fx-vig", (c, w, h) => drawVignette(c, w, h, f.vignette));
-    fxl.querySelector(".fx-leak").hidden = !f.leak; if (f.leak) drawFxCanvas(".fx-leak", (c, w, h) => drawLeak(c, w, h, leak));
     $$(".fbtn").forEach((b) => { const on = b.dataset.f === id; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
   };
-  const nextLeak = () => { leak = newLeak(); if (getFilter(filterId).leak) drawFxCanvas(".fx-leak", (c, w, h) => drawLeak(c, w, h, leak)); };
+  const nextLeak = () => { leak = newLeak(); };
   $$(".fbtn").forEach((b) => { b.onclick = () => setFilter(b.dataset.f); });
-  const thumbs = () => {
-    const live = vid.videoWidth && cam.stream?.active && mode === "live";
-    $$(".fbtn canvas").forEach((c) => {
-      const g = c.getContext("2d", { willReadFrequently: true }), W = c.width, H = c.height;
-      g.save();
-      if (live) {
-        const z = cam.digital || 1, s = Math.min(vid.videoWidth, vid.videoHeight) / z;
-        if (cam.facing === "user") { g.translate(W, 0); g.scale(-1, 1); }
-        g.drawImage(vid, (vid.videoWidth - s) / 2, (vid.videoHeight - s) / 2, s, s, 0, 0, W, H);
-      } else sampleScene(g, W, H);
-      g.restore();
-      bake(c, c.closest(".fbtn").dataset.f, leak);
-    });
-  };
-  let grainT = 0;
-  const grainLoop = (ts) => {
-    if (!alive) return;
-    if (ts - grainT > 80) { grainT = ts; const gl = fxl.querySelector(".fx-grain"); gl.style.backgroundPosition = `${(Math.random() * 100) | 0}px ${(Math.random() * 100) | 0}px`; }
-    requestAnimationFrame(grainLoop);
-  };
-  let thumbTick = 0;
 
   // ---- zoom (.5x ultra-wide / 1x main / 2x) ----
   const zb = $("#zoom"); let zbusy = false;
@@ -711,7 +675,7 @@ async function viewCamera(code) {
       mode = "live"; $("#fbar").hidden = false;
       $("#flash").hidden = !cam.hasTorch;
       $("#flip").hidden = !(await cam.hasMultiple());
-      updZoom(); thumbs();
+      updZoom(); preview.start();
       if (left <= 0) showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`);
     } catch (e) {
       mode = touch ? "native" : "none"; updZoom();
@@ -758,9 +722,8 @@ async function viewCamera(code) {
   const vis = () => { if (document.visibilityState === "visible" && mode === "live" && !cam.stream?.active) startLive(cam.facing); };
   document.addEventListener("visibilitychange", vis);
   const tick = setInterval(doFlush, 15000);
-  cleanup = () => { alive = false; cam.stop(); window.removeEventListener("online", online); document.removeEventListener("visibilitychange", vis); clearInterval(tick); clearInterval(thumbTick); };
-  setFilter(filterId); thumbs(); requestAnimationFrame(grainLoop);
-  thumbTick = setInterval(() => { if (document.visibilityState === "visible") thumbs(); }, 700);
+  cleanup = () => { alive = false; cam.stop(); window.removeEventListener("online", online); document.removeEventListener("visibilitychange", vis); clearInterval(tick); preview.stop(); };
+  setFilter(filterId);
   startLive("environment");
   doFlush(); updQ();
 }
