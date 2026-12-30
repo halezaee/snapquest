@@ -70,6 +70,15 @@ def ctx(b, name, profile=PHONE, fresh=False, perms=True):
     page.on("pageerror", lambda e: print("  [pageerror]", name, e, flush=True))
     return c, page, path
 
+def pass_install(page, expect=None):
+    """v1.0.16: phones see the 'install to home screen' step before the name form; press Teruskan. Returns the variant (or None)."""
+    page.wait_for_selector("#inst-cont, #f-join, .err-box", timeout=15000)
+    v = page.evaluate("document.querySelector('.inst')?.dataset.inst || null")
+    if v:
+        if expect: ok(f"v1.0.16: install step shown first ({expect})", v == expect, v)
+        page.click("#inst-cont"); page.wait_for_selector("#f-join, .err-box", timeout=15000)
+    return v
+
 def shot(page, name):
     page.screenshot(path=f"{SHOTS}/{name}.png")
 
@@ -215,7 +224,7 @@ with sync_playwright() as p:
         code = st["code"]
         # Guest A (Android-like)
         c, pg, path = ctx(b, "guestA", fresh=True)
-        pg.goto(BASE + "?e=" + code); pg.wait_for_selector("#f-join", timeout=15000)
+        pg.goto(BASE + "?e=" + code); pass_install(pg, "android"); pg.wait_for_selector("#f-join", timeout=15000)
         ok("guest join page (QR link) shows the event's theme (digicam)", theme(pg) == "digicam" and pg.evaluate("getComputedStyle(document.querySelector('.card > h1')).fontFamily").find("SQMono") >= 0, theme(pg))
         pg.wait_for_timeout(300); shot(pg, "05-guest-join")
         pg.fill("#gn", "Aina"); pg.click("#j-go")
@@ -245,7 +254,9 @@ with sync_playwright() as p:
         c.storage_state(path=path); c.close()
         # Guest B (iPhone UA)
         c, pg, path = ctx(b, "guestB", profile=IPHONE, fresh=True)
-        pg.goto(BASE + "#/e/" + code); pg.wait_for_selector("#f-join")
+        pg.goto(BASE + "?e=" + code); pg.wait_for_selector("#inst-cont", timeout=15000)
+        ok("v1.0.16: iPhone install tutorial, address keeps ?e=CODE (saved by Add to Home Screen)", pg.evaluate("document.querySelector('.inst').dataset.inst") == "ios-safari" and f"?e={code}" in pg.url, pg.url)
+        pass_install(pg); pg.wait_for_selector("#f-join")
         pg.fill("#gn", "Ben"); pg.click("#j-go")
         pg.wait_for_function("document.querySelector('#vid') && document.querySelector('#vid').videoWidth > 0", timeout=15000)
         ok("guest B (iPhone) camera in digicam", theme(pg) == "digicam", theme(pg))
@@ -421,7 +432,7 @@ with sync_playwright() as p:
         # Guest on a phone whose browser can't open the camera -> native camera fallback
         c, pg, path = ctx(b, "guestI", fresh=True)
         pg.add_init_script("navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('denied'), {name:'NotAllowedError'}));")
-        pg.goto(BASE + "#/e/" + code); pg.wait_for_selector("#f-join")
+        pg.goto(BASE + "#/e/" + code); pass_install(pg); pg.wait_for_selector("#f-join")
         pg.fill("#gn", "Dina"); pg.click("#j-go")
         pg.wait_for_selector("#nat", timeout=15000)
         ok("camera fallback: 'Open phone camera' button when getUserMedia fails", True)
@@ -471,7 +482,7 @@ with sync_playwright() as p:
         # desktop with no camera: no file-picker fallback
         c, pg, path = ctx(b, "guestD", profile=DESKTOP, fresh=True)
         pg.add_init_script("navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('none'), {name:'NotFoundError'}));")
-        pg.goto(BASE + "#/e/" + code); pg.wait_for_selector("#f-join")
+        pg.goto(BASE + "#/e/" + code); pass_install(pg); pg.wait_for_selector("#f-join")
         pg.fill("#gn", "Desk"); pg.click("#j-go"); pg.wait_for_selector("#vmsg:not([hidden])", timeout=15000)
         ok("desktop without camera: no gallery/file fallback offered", pg.locator("#nat").count() == 0)
         c.close()

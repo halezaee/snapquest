@@ -217,17 +217,19 @@ def session_json():
     s["expires_in"] = 3600 * 24 * 365; s["expires_at"] = int(time.time()) + 3600 * 24 * 365
     SESSION = json.dumps(s); return SESSION
 
-def prep(page, auth=True, lang="ms", deny=False):
+def prep(page, auth=True, lang="ms", deny=False, install=None):
     page.goto("about:blank"); page.goto(BASE + "favicon-none.html")
-    page.evaluate("""([s, auth, lang, deny, theme]) => { localStorage.clear(); localStorage.setItem('sq_lang', lang);
+    page.evaluate("""([s, auth, lang, deny, theme, install]) => { localStorage.clear(); sessionStorage.clear(); localStorage.setItem('sq_lang', lang);
+        // v1.0.16: the guest install step is skipped on every screen except the install screens (install = forced platform)
+        if (install) localStorage.setItem('sqtest_platform', install); else localStorage.setItem('sq_install_skip', '1');
         if (auth) localStorage.setItem('sq_auth', s);
         for (const c of ['CAM001','GDEV01','GDONE1']) localStorage.setItem('sq_g_' + c, 'tok:' + c);
         if (deny) localStorage.setItem('sqtest_deny', '1');
         // guests who already opened an event's page remember its theme (recovery page for that code)
-        localStorage.setItem('sq_theme_ABC123', theme); }""", [session_json(), auth, lang, deny, THEME])
+        localStorage.setItem('sq_theme_ABC123', theme); }""", [session_json(), auth, lang, deny, THEME, install])
 
-def go(page, hash, sel, auth=True, lang="ms", deny=False, wait=500):
-    prep(page, auth, lang, deny)
+def go(page, hash, sel, auth=True, lang="ms", deny=False, wait=500, install=None):
+    prep(page, auth, lang, deny, install)
     page.goto("about:blank"); page.goto(BASE + hash)
     page.wait_for_selector(sel, timeout=15000); page.wait_for_timeout(wait)
 
@@ -250,6 +252,13 @@ def s_camflash(page):  # camera with the flash toggle on (OSD flash icon in digi
     page.evaluate("() => { const f = document.querySelector('#flash'); f.hidden = false; f.click(); }"); page.wait_for_timeout(200)
 def s_newkbd(page):  # name input focused (keyboard): field must stay visible
     go(page, "#/new", "#f-new"); page.fill("#n", LONG); page.focus("#shots")
+
+def s_install(page, plat, lang="ms", prompt=False):  # v1.0.16 guest install step (platform forced by the test hook)
+    go(page, "#/e/JOIN01", "#inst-cont", auth=False, lang=lang, install=plat)
+    if prompt:  # Chrome's beforeinstallprompt, simulated
+        page.evaluate("""() => { const e = new Event('beforeinstallprompt'); e.prompt = async () => {}; e.userChoice = Promise.resolve({outcome: 'accepted'}); window.dispatchEvent(e); }""")
+        page.wait_for_selector("#inst-go:not([hidden])")
+    page.wait_for_timeout(300)
 
 SCREENS = [
     ("01-landing", lambda p: go(p, "", "#f-code", auth=False)),
@@ -280,9 +289,16 @@ SCREENS = [
     ("27-select-mode-en", lambda p: s_select(p, "en")),
     ("28-theme-picker", s_themepick),
     ("29-camera-flash-on", s_camflash),
+    ("30-install-android", lambda p: s_install(p, "android", prompt=True)),
+    ("31-install-android-noprompt", lambda p: s_install(p, "android")),
+    ("32-install-ios-safari", lambda p: s_install(p, "ios-safari")),
+    ("33-install-ios-inapp", lambda p: s_install(p, "ios-inapp")),
+    ("34-install-ios-chrome-en", lambda p: s_install(p, "ios-chrome", lang="en")),
+    ("35-install-ios-safari-en", lambda p: s_install(p, "ios-safari", lang="en")),
 ]
 
-DENY_JS = """try { if (localStorage.getItem('sqtest_deny') === '1' && navigator.mediaDevices) {
+DENY_JS = """try { const pl = localStorage.getItem('sqtest_platform'); if (pl) window.__SQ_INSTALL_PLATFORM = pl; } catch (e) {}
+try { if (localStorage.getItem('sqtest_deny') === '1' && navigator.mediaDevices) {
   navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('denied'), {name: 'NotAllowedError'})); } } catch (e) {}"""
 
 class Quiet(http.server.SimpleHTTPRequestHandler):

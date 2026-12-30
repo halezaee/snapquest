@@ -6,6 +6,7 @@ import { FILTERS, DEFAULT_FILTER, newLeak, loadStampFonts } from "./filters.js";
 import { Preview } from "./preview.js";
 import { enqueue, pending, flush } from "./queue.js";
 import { PUBLIC_BASE, SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
+import * as inst from "./install.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -15,7 +16,6 @@ const baseUrl = () => location.origin + location.pathname;
 const guestLink = (code) => (location.hostname.endsWith("github.io") ? PUBLIC_BASE : baseUrl()) + "?e=" + code;
 const todayMYT = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur" }).format(new Date());
 let cleanup = null;
-let deferredInstall = null;
 
 applyTheme("pixel");
 
@@ -62,7 +62,7 @@ function shell({ hero = "big", body = "", back = null, page = "" }) {
     <div class="topbar">
       <div>${back ? `<a class="chip" href="${back}">← ${t("back")}</a>` : ""}</div>
       <div class="row">
-        ${deferredInstall && hero !== "small" ? `<button class="chip" id="install">${t("install")}</button>` : ""}
+        ${inst.hasPrompt() && hero !== "small" ? `<button class="chip" id="install">${t("install")}</button>` : ""}
         <button class="chip lang" id="lang" aria-label="Language">${lang === "ms" ? "BM" : "EN"} ⇄ ${lang === "ms" ? "EN" : "BM"}</button>
       </div>
     </div>
@@ -76,7 +76,7 @@ function render(html) {
   const hero = $(".hero");
   if (hero) hero.style.backgroundImage = `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(art("heroScene").replace("<svg ", '<svg width="720" height="450" '))}"), linear-gradient(var(--sky-top), var(--sky-bottom))`;
   $("#lang")?.addEventListener("click", () => { setLang(getLang() === "ms" ? "en" : "ms"); route(); });
-  $("#install")?.addEventListener("click", async () => { deferredInstall?.prompt(); deferredInstall = null; });
+  $("#install")?.addEventListener("click", async () => { $("#install").remove(); await inst.runPrompt(); });
   window.scrollTo(0, 0);
 }
 const spinner = () => `<div class="card"><div class="spinner"></div></div>`;
@@ -124,6 +124,10 @@ async function route() {
   // The theme last seen for the code is applied at once; the API answer then confirms it.
   const evCode = ["e", "ev", "recover"].includes(parts[0]) && parts[1] ? parts[1] : null;
   applyTheme(evCode ? cachedTheme(evCode) : DEFAULT_THEME);
+  // v1.0.16: the installed Android app (start_url ./) reopens the last event this device joined/viewed
+  if ((parts[0] === "e" || parts[0] === "ev") && /^[A-Za-z0-9]{3,12}$/.test(parts[1] || "")) inst.rememberLast(`#/${parts[0]}/${parts[1].toUpperCase()}`);
+  // ?e=CODE stays in the address only on the join page (iOS "Add to Home Screen" saves the current URL)
+  if (location.search && !(parts[0] === "e" && parts.length === 2)) history.replaceState(null, "", location.pathname + location.hash);
   try {
     if (!parts.length) return viewLanding();
     switch (parts[0]) {
@@ -639,9 +643,18 @@ async function viewGuestEvent(code) {
   render(shell({ body: spinner() }));
   let ev;
   try { ev = (await call("event_public", { code })).event; }
-  catch (e) { render(shell({ back: "#/", body: `<div class="card"><div class="err-box">${errMsg(e)}</div><a class="btn ghost" href="#/">OK</a></div>` })); return; }
+  catch (e) {
+    if (e.code === "event_not_found") inst.forgetLast(code);
+    render(shell({ back: "#/", body: `<div class="card"><div class="err-box">${errMsg(e)}</div><a class="btn ghost" href="#/">OK</a></div>` })); return;
+  }
   applyTheme(ev.theme); rememberTheme(code, ev.theme);
   const blocked = ev.ended ? t("ev_over") : ev.cameras_left <= 0 ? t("no_cams") : "";
+  // v1.0.16: install step BEFORE the name (iOS Home Screen apps do not share Safari's storage)
+  if (!blocked && await inst.shouldShowInstall(code)) {
+    if (!location.hash.startsWith(`#/e/${code}`)) return; // navigated away meanwhile
+    await viewInstall(code, ev);
+  }
+  if (!location.hash.replace(/^#\/?/, "").match(new RegExp(`^e/${code}$`, "i"))) return;
   render(shell({ body: `
     <section class="card">
       <p class="muted" style="margin:0 0 4px">${t("welcome")}</p>
@@ -665,6 +678,66 @@ async function viewGuestEvent(code) {
       setGuestToken(code, r.gt); localStorage.setItem("sq_rc_" + code, r.recovery_code);
       location.hash = `#/e/${code}/cam`;
     } catch (err) { $("#j-err").innerHTML = `<div class="err-box">${errMsg(err)}</div>`; b.disabled = false; }
+  });
+}
+
+// ---------- guest: install to home screen (v1.0.16) ----------
+function viewInstall(code, ev) {
+  return new Promise((done) => {
+    const p = inst.platform();
+    const link = guestLink(code);
+    if (p.startsWith("ios")) history.replaceState(null, "", location.pathname + "?e=" + code + "#/e/" + code); // the URL iOS saves
+    const linkRow = `<div class="linkline inst-lnk" id="inst-lnk">${esc(link)}</div>
+      <button class="btn ghost sm inst-cp" id="inst-cp" type="button">${t("copy_link")}</button>`;
+    let mid = "";
+    if (p === "android") {
+      const inapp = inst.androidInApp();
+      mid = `<div class="inst-hero">${art("installArt", "android")}</div>
+        <button class="btn" id="inst-go" type="button" hidden>${art("icon", "dl")}<span>${t("install")}</span></button>
+        <div class="inst-status" id="inst-status" role="status" hidden></div>
+        <p class="inst-hint" id="inst-manual">${inapp ? t("inst_android_inapp") : t("inst_manual")}</p>
+        ${inapp ? linkRow : ""}`;
+    } else if (p === "ios-safari") {
+      mid = `<ol class="inst-steps" aria-label="${esc(t("inst_steps_label"))}">
+        ${["share", "addhome", "confirm"].map((k, i) => `<li class="inst-step"><div class="inst-pic">${art("installArt", k)}</div>
+          <div class="inst-txt"><span class="inst-n" aria-hidden="true">${i + 1}</span><p>${t("inst_ios_s" + (i + 1))}</p></div></li>`).join("")}
+        </ol>
+        <p class="inst-note">${t("inst_ios_after")}</p>`;
+    } else {
+      mid = `<div class="inst-hero">${art("installArt", "safari")}</div>
+        <h2 class="inst-h2">${t("inst_ios_open")}</h2>
+        <p class="inst-hint">${t(p === "ios-chrome" ? "inst_ios_chrome" : "inst_ios_inapp")}</p>
+        ${linkRow}
+        <p class="inst-note">${t("inst_ios_after")}</p>`;
+    }
+    render(shell({ hero: "small", body: `
+      <section class="card inst" data-inst="${p}">
+        <p class="muted inst-ev">${t("welcome")} <b>${esc(ev.name)}</b></p>
+        <h1 class="inst-title">${t("inst_title")}</h1>
+        <p class="muted inst-sub">${t("inst_sub")}</p>
+        ${mid}
+        <button class="btn ghost inst-cont" id="inst-cont" type="button">${t("inst_continue")}</button>
+        <label class="check inst-never"><input type="checkbox" id="inst-never"> <span>${t("inst_never")}</span></label>
+      </section>` }));
+    const go = $("#inst-go"), status = $("#inst-status"), manual = $("#inst-manual");
+    const say = (k) => { if (!status) return; status.hidden = false; status.textContent = t(k); status.className = "inst-status " + (k === "inst_installed" ? "ok" : ""); };
+    const sync = (what) => {
+      if (!go) return;
+      if (what === "installed" || inst.wasInstalled()) { go.hidden = true; if (manual) manual.hidden = true; say("inst_installed"); return; }
+      const can = inst.hasPrompt(); go.hidden = !can; if (manual) manual.hidden = can;
+    };
+    sync();
+    const off = inst.onInstallChange(sync);
+    go?.addEventListener("click", async () => {
+      go.disabled = true;
+      const r = await inst.runPrompt();
+      go.hidden = true; go.disabled = false;
+      if (r === "accepted") say("inst_installed"); else { say("inst_dismissed"); if (manual) manual.hidden = true; }
+    });
+    $("#inst-cp")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText(link); toast(t("copied")); } catch { selectText($("#inst-lnk")); } });
+    const finish = () => { off(); cleanup = null; done(); };
+    cleanup = () => off();
+    $("#inst-cont").addEventListener("click", () => { inst.rememberChoice(code, $("#inst-never").checked); finish(); });
   });
 }
 
@@ -934,10 +1007,18 @@ async function boot() {
     if (!ok) sessionStorage.setItem("sq_oauth_err", "1");
     history.replaceState(null, "", u.pathname + (ok ? "#/events" : "#/login"));
   } else if (e) {
-    history.replaceState(null, "", u.pathname + "#/e/" + e.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+    // keep ?e=CODE while on the join page: iOS "Add to Home Screen" saves the current URL, so the Home Screen app opens this event
+    const c = e.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const h = location.hash.replace(/^#\/?/, "");
+    const keep = h.toUpperCase().startsWith("E/" + c) || h.startsWith("recover/");
+    history.replaceState(null, "", u.pathname + "?e=" + c + (keep ? location.hash : "#/e/" + c));
+  } else if (inst.isStandalone() && (!location.hash || location.hash === "#/" || location.hash === "#")) {
+    // launched from the home screen (Android start_url ./): reopen the last event this device joined/viewed
+    const last = inst.lastEventHash();
+    if (last) history.replaceState(null, "", u.pathname + last);
   }
   window.addEventListener("hashchange", route);
-  window.addEventListener("beforeinstallprompt", (ev) => { ev.preventDefault(); deferredInstall = ev; if (!location.hash || location.hash === "#/") route(); });
+  inst.onInstallChange((w) => { if (w === "prompt" && (!location.hash || location.hash === "#/")) route(); }); // landing shows the Install chip
   route();
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 }

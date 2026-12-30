@@ -202,3 +202,67 @@ export function themeThumb() {
   c.r(39, 9, 14, 9, K).r(40, 10, 12, 3, "#ffd93b").r(40, 13, 12, 4, "#2a2a40").circle(46, 13.5, 2.6, K).circle(46, 13.5, 1.6, "#3a7bd5");
   return c.svg('preserveAspectRatio="xMidYMid slice"');
 }
+
+// v1.0.16: "install to home screen" step for guests. kind = share | addhome | confirm (iOS Safari steps),
+// android (install prompt), safari (open the link in Safari). Small pixel scenes on a 48x30 grid.
+export function installArt(kind) {
+  const c = canvas(48, 30, "inst-art");
+  const Y = "#ffd93b", R = "#e8453c", Rl = "#ff8a7a", C = "#fdfbf4", C2 = "#f4efe0", G = "#8b8da0", B = "#3a7bd5", S = "#c4e9fc";
+  const box = (x, y, w, h, fill, edge = K) => c.r(x, y, w, h, edge).r(x + 1, y + 1, w - 2, h - 2, fill);
+  const downArrow = (x, y) => { // red pointer, tip at (x+2, y+7)
+    c.r(x + 1, y, 3, 5, K).r(x - 1, y + 4, 7, 2, K).r(x, y + 6, 5, 1, K).r(x + 1, y + 7, 3, 1, K).r(x + 2, y + 8, 1, 1, K);
+    c.r(x + 2, y + 1, 1, 4, R).r(x, y + 5, 5, 1, R).r(x + 1, y + 6, 3, 1, R).r(x + 2, y + 7, 1, 1, R);
+  };
+  const shareIcon = (x, y, col) => { // 7 wide x 9 tall
+    c.r(x + 3, y, 1, 6, col).r(x + 2, y + 1, 1, 1, col).r(x + 4, y + 1, 1, 1, col).r(x + 1, y + 2, 1, 1, col).r(x + 5, y + 2, 1, 1, col);
+    c.r(x, y + 4, 2, 1, col).r(x + 5, y + 4, 2, 1, col).r(x, y + 4, 1, 5, col).r(x + 6, y + 4, 1, 5, col).r(x, y + 8, 7, 1, col);
+  };
+  const appTile = (x, y) => { // 10x10 SnapQuest icon: yellow camera on a sky tile
+    box(x, y, 10, 10, S); c.r(x + 2, y + 3, 6, 5, K).r(x + 3, y + 4, 4, 1, Y).r(x + 3, y + 5, 4, 2, "#2a2a40").r(x + 4, y + 5, 2, 2, B).r(x + 6, y + 2, 2, 1, R);
+  };
+  if (kind === "share") {
+    c.r(0, 0, 48, 30, S).r(0, 0, 48, 2, "#6fc0f0");
+    box(4, 9, 40, 6, "#ffffff"); c.r(14, 11, 20, 2, G);
+    c.r(0, 16, 48, 14, K).r(0, 17, 48, 13, C);
+    c.r(4, 21, 1, 3, B).r(3, 22, 1, 1, B).r(5, 20, 1, 1, B).r(5, 24, 1, 1, B); // back
+    c.r(11, 21, 1, 3, G).r(12, 22, 1, 1, G).r(10, 20, 1, 1, G).r(10, 24, 1, 1, G); // forward
+    c.r(18, 16, 13, 13, K).r(19, 17, 11, 11, Y);
+    shareIcon(21, 18, K);
+    c.r(35, 20, 3, 6, B).r(38, 20, 3, 6, B).r(38, 21, 1, 4, C); // book
+    box(42, 20, 5, 5, C, B); c.r(43, 19, 4, 1, B); // tabs
+    downArrow(22, 1);
+  } else if (kind === "addhome") {
+    c.r(0, 0, 48, 30, S);
+    c.r(2, 1, 44, 29, K).r(3, 2, 42, 28, C2);
+    box(5, 4, 38, 7, C); c.r(8, 6, 16, 2, G); c.r(37, 6, 3, 3, G);
+    box(5, 12, 38, 8, Y); c.r(8, 15, 20, 2, K);
+    box(34, 13, 7, 6, Y); c.r(37, 14, 1, 3, K).r(36, 15, 3, 1, K); // plus-in-square
+    box(5, 21, 38, 7, C); c.r(8, 23, 12, 2, G); c.r(37, 23, 3, 3, G);
+  } else if (kind === "confirm") {
+    c.r(0, 0, 48, 30, C2);
+    c.r(0, 0, 48, 9, K).r(0, 0, 48, 8, C);
+    c.r(3, 3, 8, 2, B); c.r(17, 3, 12, 2, K);
+    c.r(33, 0, 15, 10, K).r(34, 1, 13, 8, Y).r(36, 3, 9, 2, K);
+    appTile(5, 13);
+    box(17, 15, 27, 7, "#ffffff"); c.r(19, 17, 16, 2, K);
+    c.r(17, 24, 22, 1, G);
+  } else if (kind === "android") {
+    c.r(0, 0, 48, 30, S);
+    c.r(14, 0, 20, 30, K).r(15, 1, 18, 29, "#6fc0f0").r(15, 1, 18, 2, "#2a2a40");
+    const tiles = [["#ff6b5b", 17, 5], ["#2fae5b", 25, 5], ["#3a7bd5", 17, 13]];
+    tiles.forEach(([col, x, y]) => box(x, y, 6, 6, col));
+    c.r(24, 12, 8, 8, K).r(25, 13, 6, 6, Y).r(26, 15, 4, 3, K).r(27, 16, 2, 1, B); // SnapQuest icon (new)
+    c.r(15, 23, 18, 1, "#ffffff");
+    // download arrow + sparkles on the right
+    c.r(39, 4, 3, 9, K).r(36, 10, 9, 2, K).r(37, 12, 7, 1, K).r(38, 13, 5, 1, K).r(39, 14, 3, 1, K).r(40, 15, 1, 1, K);
+    c.r(40, 5, 1, 7, Y).r(37, 10, 7, 1, Y).r(38, 11, 5, 1, Y).r(39, 12, 3, 1, Y).r(40, 13, 1, 2, Y);
+    c.r(36, 20, 9, 2, K).r(37, 20, 7, 1, Y);
+    c.r(6, 6, 1, 3, Y).r(5, 7, 3, 1, Y).r(8, 18, 1, 1, "#ffffff").r(43, 25, 1, 1, "#ffffff");
+  } else if (kind === "safari") {
+    c.r(0, 0, 48, 30, S);
+    c.circle(24, 15, 13, K).circle(24, 15, 12, "#ffffff").circle(24, 15, 10.5, B).circle(24, 15, 9, "#6fc0f0");
+    for (let i = 0; i < 6; i++) { c.r(25 + i, 13 - i, 2, 2, R); c.r(22 - i, 16 + i, 2, 2, "#ffffff"); }
+    c.r(29, 7, 2, 2, Rl).r(17, 21, 2, 2, C).r(23, 14, 2, 2, K);
+  }
+  return c.svg('preserveAspectRatio="xMidYMid meet"');
+}

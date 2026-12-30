@@ -176,3 +176,53 @@ export function themeThumb() {
 export const poster = {
   bg: "#0f2350", band: "#1d4c9c", card: "#e9ecef", ink: "#161b23", accent: "#bff3ff", title: "#ffffff", font: "SQMono", body: "SQDBody", smooth: true,
 };
+
+// v1.0.16: "install to home screen" step for guests — smooth vector scenes on a camera-LCD panel.
+// kind = share | addhome | confirm (iOS Safari steps), android (install prompt), safari (open in Safari).
+export function installArt(kind) {
+  const bg = nid("ib"), gl = nid("ig");
+  const HL = "#7fe3ff", NAVY = "#0b1c44", SIL = "#e3e7eb", DIM = "#5b6370", BLUE = "#1d5fc4";
+  const ring = (x, y, w, h, r = 6) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="none" stroke="${HL}" stroke-width="2.5" filter="url(#${gl})"/>`;
+  const shareIcon = (cx, cy, col) => `<g fill="none" stroke="${col}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M${cx} ${cy - 10}v14M${cx - 5} ${cy - 5}l5-5 5 5"/><path d="M${cx - 4} ${cy - 2}h-4v12h16V${cy - 2}h-4"/></g>`;
+  const tile = (x, y, s) => `<rect x="${x}" y="${y}" width="${s}" height="${s}" rx="${s * 0.24}" fill="${NAVY}" stroke="#737b86"/><rect x="${x + s * 0.2}" y="${y + s * 0.32}" width="${s * 0.6}" height="${s * 0.42}" rx="${s * 0.08}" fill="${SIL}"/><circle cx="${x + s * 0.5}" cy="${y + s * 0.53}" r="${s * 0.14}" fill="${BLUE}" stroke="${NAVY}" stroke-width="1.2"/><rect x="${x + s * 0.58}" y="${y + s * 0.24}" width="${s * 0.16}" height="${s * 0.08}" rx="1" fill="${SIL}"/>`;
+  const pointer = (cx, tipY) => `<path d="M${cx} ${tipY}l-7-9h4.5v-10h5v10H${cx + 7}z" fill="${HL}" stroke="${NAVY}" stroke-width="1.5" stroke-linejoin="round" filter="url(#${gl})"/>`;
+  let body = "";
+  if (kind === "share") {
+    body = `<rect x="14" y="22" width="132" height="18" rx="9" fill="#f7f8fa"/><rect x="50" y="29" width="60" height="4" rx="2" fill="#9aa3ae"/>
+      <rect x="0" y="50" width="160" height="50" fill="${SIL}"/><rect x="0" y="50" width="160" height="1.5" fill="#9aa3ae"/>
+      <path d="M18 68l-6 7 6 7" fill="none" stroke="${BLUE}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M42 68l6 7-6 7" fill="none" stroke="#9aa3ae" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="64" y="57" width="32" height="34" rx="9" fill="#fff" opacity=".7"/>${ring(64, 57, 32, 34, 9)}${shareIcon(80, 75, BLUE)}
+      <path d="M108 67c4-2 9-2 12 0v15c-3-2-8-2-12 0zM120 67c3-2 8-2 12 0v15c-4-2-9-2-12 0z" fill="none" stroke="${BLUE}" stroke-width="2" stroke-linejoin="round"/>
+      <rect x="140" y="67" width="12" height="12" rx="2.5" fill="none" stroke="${BLUE}" stroke-width="2"/><path d="M143 64h12v12" fill="none" stroke="${BLUE}" stroke-width="2"/>
+      ${pointer(80, 54)}`;
+  } else if (kind === "addhome") {
+    const row = (y, hl, w) => `<rect x="12" y="${y}" width="136" height="24" rx="7" fill="${hl ? "#ffffff" : "#f1f3f5"}"/><rect x="22" y="${y + 10}" width="${w}" height="4.5" rx="2.2" fill="${hl ? "#161b23" : "#9aa3ae"}"/>`;
+    body = `<rect x="4" y="4" width="152" height="96" rx="12" fill="${SIL}"/>
+      ${row(10, false, 50)}${row(38, true, 78)}${row(66, false, 40)}
+      <rect x="122" y="44" width="14" height="14" rx="3.5" fill="none" stroke="#161b23" stroke-width="2"/><path d="M129 47.5v7M125.5 51h7" stroke="#161b23" stroke-width="2" stroke-linecap="round"/>
+      <rect x="126" y="17" width="8" height="10" rx="1.5" fill="none" stroke="#9aa3ae" stroke-width="2"/><circle cx="130" cy="78" r="4.5" fill="none" stroke="#9aa3ae" stroke-width="2"/>
+      ${ring(12, 38, 136, 24, 7)}`;
+  } else if (kind === "confirm") {
+    body = `<rect x="0" y="0" width="160" height="100" fill="${SIL}"/><rect x="0" y="0" width="160" height="30" fill="#f7f8fa"/><rect x="0" y="30" width="160" height="1.5" fill="#9aa3ae"/>
+      <rect x="12" y="13" width="26" height="5" rx="2.5" fill="${BLUE}" opacity=".75"/><rect x="62" y="13" width="36" height="5" rx="2.5" fill="#161b23"/>
+      <rect x="114" y="6" width="38" height="19" rx="7" fill="#fff"/><rect x="122" y="13" width="22" height="5" rx="2.5" fill="${BLUE}"/>${ring(114, 6, 38, 19, 7)}
+      ${tile(14, 44, 36)}<rect x="60" y="50" width="86" height="22" rx="6" fill="#fff" stroke="#c9ced5"/><rect x="68" y="59" width="46" height="4.5" rx="2.2" fill="#161b23"/>
+      <rect x="60" y="80" width="64" height="3.5" rx="1.7" fill="#9aa3ae"/>`;
+  } else if (kind === "android") {
+    body = `<rect x="52" y="2" width="56" height="104" rx="10" fill="#2c3139" stroke="#8a929c" stroke-width="2"/><rect x="56" y="10" width="48" height="96" rx="4" fill="${NAVY}"/>
+      ${[[61, 18, "#c4302a"], [83, 18, "#1d7a42"], [61, 40, "#f0a63a"]].map(([x, y, col]) => `<rect x="${x}" y="${y}" width="16" height="16" rx="4" fill="${col}" opacity=".85"/>`).join("")}
+      ${tile(83, 40, 16)}${ring(80, 37, 22, 22, 6)}
+      <path d="M130 18v22M122 33l8 8 8-8M120 50h20" fill="none" stroke="${HL}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" filter="url(#${gl})"/>
+      <circle cx="28" cy="30" r="2" fill="${HL}" opacity=".7"/><circle cx="20" cy="70" r="3" fill="${HL}" opacity=".35"/><circle cx="140" cy="80" r="2.5" fill="${HL}" opacity=".5"/>`;
+  } else if (kind === "safari") {
+    body = `<circle cx="80" cy="50" r="38" fill="#f7f8fa" stroke="#8a929c" stroke-width="2"/><circle cx="80" cy="50" r="32" fill="${BLUE}"/>
+      ${Array.from({ length: 24 }, (_, i) => `<path d="M80 ${i % 2 ? 21 : 19}v4" stroke="#fff" stroke-width="1.4" opacity=".8" transform="rotate(${i * 15} 80 50)"/>`).join("")}
+      <path d="M80 50l16-20-6 26z" fill="#c4302a"/><path d="M80 50l-16 20 6-26z" fill="#fff"/><circle cx="80" cy="50" r="3" fill="${NAVY}"/>`;
+  }
+  return `<svg class="inst-art dc-inst" viewBox="0 0 160 100" overflow="hidden" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs><linearGradient id="${bg}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#18397e"/><stop offset="1" stop-color="#0b1c44"/></linearGradient>
+  <filter id="${gl}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1.6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <clipPath id="${bg}c"><rect width="160" height="100" rx="10"/></clipPath></defs>
+  <g clip-path="url(#${bg}c)"><rect width="160" height="100" fill="url(#${bg})"/>${body}</g></svg>`;
+}
