@@ -62,6 +62,7 @@ DESKTOP = dict(viewport={"width": 1280, "height": 900})
 def ctx(b, name, profile=PHONE, fresh=False, perms=True):
     path = f"/tmp/sq_{name}.json"
     kw = dict(profile)
+    kw["service_workers"] = "block"  # a SW fetch would bypass the Python network routing below (no direct internet here)
     if os.path.exists(path) and not fresh: kw["storage_state"] = path
     c = b.new_context(**kw)
     c.route("**/*", _handle)
@@ -109,7 +110,8 @@ def google_redirect(page, come_back=False):
         except urllib.error.HTTPError as e: loc = e.headers.get("Location")
         u = urllib.parse.urlparse(loc or ""); q = dict(urllib.parse.parse_qsl(u.query))
         out.update(host=u.hostname, client_id=q.get("client_id"), redirect_uri=q.get("redirect_uri"))
-        if come_back: route.fulfill(status=302, headers={"location": out["redirect_to"] + "?code=fake-google-code"})
+        # (a script hop instead of a 302, so the return navigation also goes through the routing)
+        if come_back: route.fulfill(status=200, content_type="text/html", body="<script>location.replace(%s)</script>" % json.dumps(out["redirect_to"] + "?code=fake-google-code"))
         else: route.abort()
     def token(route):
         out["token_body"] = json.loads(route.request.post_data or "{}")
