@@ -46,8 +46,8 @@ function stampColor(v: unknown) {
   if (!/^#[0-9a-f]{6}$/.test(s)) fail(400, "bad_color");
   return s;
 }
-// event theme (v1.0.13): chosen by the host per event; guests of that event see it
-const THEMES = ["pixel", "digicam"], DEFAULT_THEME = "pixel";
+// event theme (v1.0.13; "wedding" v1.0.19): chosen by the host per event; guests of that event see it
+const THEMES = ["pixel", "digicam", "wedding"], DEFAULT_THEME = "pixel";
 function themeVal(v: unknown) {
   if (v === undefined || v === null || v === "") return undefined;
   const s = String(v).trim().toLowerCase();

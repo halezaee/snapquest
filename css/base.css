@@ -372,7 +372,7 @@ html, body, button, a, label, input, select, textarea, [role=button], [role=radi
 .tp-card[aria-checked="true"] .tp-ck { background: var(--ink); border-color: var(--card); }
 .tp-card[aria-checked="true"] .tp-ck::after { content: ""; position: absolute; left: 7px; top: 3px; width: 6px; height: 11px; border: solid #fff; border-width: 0 3px 3px 0; transform: rotate(45deg); }
 #tp-save { margin-top: 12px; }
-/* zoom: one cycling button (pixel) or a W/T rocker (themes that style .zside) */
+/* zoom: one cycling button in every theme (v1.0.19: the digicam W/T rocker is gone) */
 .zrock { display: flex; gap: 10px; }
 .zside { display: none; }
 .vf-osd { display: none; }

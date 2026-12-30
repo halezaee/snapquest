@@ -7,5 +7,5 @@ share a QR; guests scan, enter a name and get one "disposable camera" with a fix
 - Back end: Supabase project `event-camera` (Singapore). Private schema `eventcam`, private bucket `photos`,
   Edge Function `api` (supabase/functions/api/index.ts) enforces every rule server-side.
 - Themes: `css/themes/<id>.css` (custom properties under `:root[data-theme="<id>"]`) + `js/themes/<id>.js` (art),
-  registered in `js/theme.js`. Only `pixel` exists today.
+  registered in `js/theme.js`. Themes: `pixel` (default), `digicam`, `wedding` (v1.0.19); the host picks one per event.
 - Tests: `tests/e2e.py` (Playwright, fake camera).

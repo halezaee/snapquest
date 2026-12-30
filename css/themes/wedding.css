@@ -1,0 +1,354 @@
+/* =========================================================
+   THEME: wedding  (v1.0.19) — elegant ivory stationery
+   Ivory/cream paper with a faint grain, champagne-gold foil lines,
+   delicate watercolour florals (blush + white roses, eucalyptus).
+   Explicitly NOT a Malay / songket look: no songket, no traditional motifs.
+   Script (Great Vibes) only for big headings + the event name; body in
+   Cormorant Garamond. Both OFL, self-hosted, Latin subset; loaded only
+   for wedding events (theme.js loadTheme). Floral / paper / divider images
+   come from js/themes/wedding.js cssVars() as --w-* custom properties.
+   ========================================================= */
+@font-face { font-family: "SQScript"; src: url("../../fonts/greatvibes.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "SQSerif"; src: url("../../fonts/cormorant.woff2") format("woff2"); font-weight: 500 700; font-display: swap; }
+
+:root[data-theme="wedding"] {
+  /* type */
+  --font-body: "SQSerif", "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-display: var(--font-body);
+  --font-heading: var(--font-body);
+  --font-script: "SQScript", "Great Vibes", "Snell Roundhand", cursive;
+  --heading-weight: 700;
+  --heading-tracking: 0;
+
+  /* palette */
+  --ink: #3a2f25;
+  --ink-soft: #685a4b;
+  --page-bg: #fbf6ec;
+  --page-bg-2: #f4e9da;
+  --page-ink: #3a2f25;
+  --card: #fffcf6;
+  --card-2: #f6eee1;
+  --field: #fffdf9;
+  --line: #a5844a;            /* frames that must read (inputs, buttons): >= 3:1 on ivory */
+  --gold: #c5a467;            /* decorative champagne-gold lines */
+  --gold-l: #e3cf9f;
+  --gold-d: #8c6a33;
+  --accent: #86652a;
+  --accent-ink: #fffaf0;
+  --accent-2: #f3eadb;
+  --ok: #4c6a50;
+  --warn: #b7792a;
+  --danger: #a13f38;
+  --info: #7a5a24;
+  --muted: #8a7b6c;
+  --logo-a: #8c6a33;
+  --logo-b: #6f5124;
+  --logo-outline: transparent;
+  --btn-gold: linear-gradient(180deg, #8b6a2d 0%, #82622a 48%, #71541e 100%);
+
+  /* shape */
+  --border-w: 1.5px;
+  --radius: 10px;
+  --radius-sm: 10px;
+  --radius-pill: 999px;
+  --btn-shadow: inset 0 1px 0 rgba(255, 240, 200, .45), 0 2px 0 #5f4519, 0 6px 14px rgba(107, 82, 51, .22);
+  --btn-shadow-press: inset 0 1px 0 rgba(255, 240, 200, .3), 0 1px 0 #5f4519, 0 2px 5px rgba(107, 82, 51, .2);
+  --card-shadow: 0 10px 30px rgba(107, 82, 51, .12), 0 1px 2px rgba(107, 82, 51, .1);
+  --focus: 0 0 0 3px #fffcf6, 0 0 0 5px #8c6a33;
+
+  /* hero */
+  --hero-h: 300px;
+  --sky-top: #fbf3ea;
+  --sky-bottom: #f4e4d6;
+
+  /* camera screen */
+  --cam-bg: linear-gradient(180deg, #fdf8f0 0%, #f6ecde 100%);
+  --cam-body: #fbf5eb;
+  --cam-body-2: #fffcf6;
+  --cam-trim: #c5a467;
+  --cam-screen: #2a2320;
+  --cam-counter-bg: #fffcf6;
+  --cam-counter-ink: #4a3a26;
+
+  --pixel-render: auto;
+}
+
+/* ---------- page ---------- */
+:root[data-theme="wedding"] body {
+  font-weight: 600; font-size: 17.5px; font-variant-numeric: lining-nums;
+  background: var(--w-paper, none), radial-gradient(120% 40% at 50% 0%, #f8e7df 0%, rgba(248, 231, 223, 0) 70%), #fbf6ec;
+  background-attachment: fixed; background-color: #fbf6ec;
+}
+:root[data-theme="wedding"] .hero { background: linear-gradient(180deg, #fbf3ea 0%, #f6e7dc 100%) !important; }
+:root[data-theme="wedding"] .hero .scene.wd-scene { display: block !important; overflow: hidden; }
+:root[data-theme="wedding"] .wd-scene .wd-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
+:root[data-theme="wedding"] .wd-scene .wd-fl { position: absolute; top: -6px; width: clamp(120px, 36vw, 270px); height: auto; aspect-ratio: 1; }
+:root[data-theme="wedding"] .wd-scene .wd-fl-l { left: -6px; }
+:root[data-theme="wedding"] .wd-scene .wd-fl-r { right: -6px; transform: scaleX(-1); }
+:root[data-theme="wedding"] .hero.small .wd-fl { width: clamp(96px, 26vw, 170px); }
+:root[data-theme="wedding"] .hero::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; z-index: 1;
+  border-top: 1px solid var(--gold); border-bottom: 1px solid var(--gold-l); background: #fdf8f0;
+}
+:root[data-theme="wedding"] .hero .hero-art { width: min(54vw, 236px); bottom: 30px; animation: wd-float 4s ease-in-out infinite; filter: drop-shadow(0 10px 14px rgba(107, 82, 51, .18)); }
+@keyframes wd-float { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, -5px); } }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="wedding"] .hero .hero-art { animation: none; } }
+:root[data-theme="wedding"] .logo { font-family: var(--font-script); font-weight: 400; letter-spacing: 0; font-size: clamp(40px, 12.5vw, 62px); padding: 10px 10px 4px; line-height: 1.05; }
+:root[data-theme="wedding"] .hero.small .logo { font-size: clamp(34px, 10vw, 46px); }
+:root[data-theme="wedding"] .logo span {
+  background: linear-gradient(180deg, #a8833f 0%, #86652a 55%, #6a4d1d 100%);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: var(--logo-a);
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, .9));
+}
+:root[data-theme="wedding"] .chip {
+  background: rgba(255, 252, 246, .92); color: var(--ink); border: 1px solid var(--line); font-weight: 700; font-size: 15px;
+  box-shadow: 0 2px 8px rgba(107, 82, 51, .15);
+}
+:root[data-theme="wedding"] .chip:active { transform: translateY(1px); box-shadow: 0 1px 3px rgba(107, 82, 51, .2); }
+:root[data-theme="wedding"] .lang { font-size: 14px; letter-spacing: .06em; }
+
+/* ---------- cards: ivory stationery with a gold double rule; florals rest on the first card's corners ---------- */
+:root[data-theme="wedding"] .card {
+  position: relative; background: var(--card); border: 1px solid var(--gold);
+  box-shadow: inset 0 0 0 5px var(--card), inset 0 0 0 6px var(--gold-l), var(--card-shadow);
+  padding: 24px 22px;
+}
+:root[data-theme="wedding"] .page:has(> .card:first-child)::before, :root[data-theme="wedding"] .page.dash::before,
+:root[data-theme="wedding"] .page:has(> .card:first-child)::after, :root[data-theme="wedding"] .page.dash::after {
+  content: ""; position: absolute; top: -14px; width: 80px; height: 80px; background: var(--w-sprig) center / contain no-repeat; pointer-events: none; z-index: 6;
+}
+:root[data-theme="wedding"] .page:has(> .card:first-child)::before, :root[data-theme="wedding"] .page.dash::before { left: 0; }
+:root[data-theme="wedding"] .page:has(> .card:first-child)::after, :root[data-theme="wedding"] .page.dash::after { right: 0; transform: scaleX(-1); }
+:root[data-theme="wedding"] .dialog .card { box-shadow: inset 0 0 0 5px var(--card), inset 0 0 0 6px var(--gold-l), 0 18px 44px rgba(40, 28, 16, .35); }
+
+/* headings: script only for the big page headings + the event name; everything else in serif */
+:root[data-theme="wedding"] h1, :root[data-theme="wedding"] h2, :root[data-theme="wedding"] h3 { color: #3f3226; }
+:root[data-theme="wedding"] .card h1, :root[data-theme="wedding"] .ev-name {
+  font-family: var(--font-script); font-weight: 400; font-size: 42px; line-height: 1.12; letter-spacing: 0; color: #4a3a26; padding-bottom: 2px;
+}
+:root[data-theme="wedding"] .card > h1::after {
+  content: ""; display: block; width: min(200px, 72%); height: 14px; margin: 6px 0 0; background: var(--w-divider) left center / contain no-repeat;
+}
+:root[data-theme="wedding"] .card h1.inst-title { font-family: var(--font-body); font-weight: 700; font-size: 29px; line-height: 1.15; }
+:root[data-theme="wedding"] .card h1.inst-title::after { display: none; }
+:root[data-theme="wedding"] h2 { font-size: 27px; }
+:root[data-theme="wedding"] h3 { font-size: 21px; }
+:root[data-theme="wedding"] .headrow { align-items: center; }
+:root[data-theme="wedding"] .headrow > .pill { margin-top: 0; }
+:root[data-theme="wedding"] .hr { height: 14px; border: 0; background: var(--w-divider) center / contain no-repeat; margin: 18px auto; max-width: 260px; }
+:root[data-theme="wedding"] .sect-t { font-size: 13px; letter-spacing: .18em; text-transform: uppercase; color: var(--ink-soft); font-weight: 700; }
+:root[data-theme="wedding"] p { line-height: 1.45; }
+:root[data-theme="wedding"] .small { font-size: 15.5px; }
+:root[data-theme="wedding"] .hint { font-size: 15px; }
+:root[data-theme="wedding"] .muted { font-weight: 600; }
+:root[data-theme="wedding"] .linkbtn { color: #6f5124; font-weight: 700; font-size: 17px; text-decoration-color: var(--gold); }
+
+/* ---------- forms ---------- */
+:root[data-theme="wedding"] label.lbl { font-size: 17.5px; font-weight: 700; }
+:root[data-theme="wedding"] .input { background: var(--field); border: 1.5px solid var(--line); border-radius: 10px; font-size: 18.5px; font-weight: 600; box-shadow: inset 0 1px 2px rgba(107, 82, 51, .08); }
+:root[data-theme="wedding"] .input::placeholder { color: #7a6b5c; font-weight: 500; }
+:root[data-theme="wedding"] .input:focus { border-color: var(--gold-d); box-shadow: 0 0 0 3px rgba(197, 164, 103, .4); }
+:root[data-theme="wedding"] .input.code { font-weight: 700; letter-spacing: .22em; font-size: 22px; }
+:root[data-theme="wedding"] .seg span, :root[data-theme="wedding"] .tabs button {
+  background: var(--card); border: 1.5px solid var(--line); border-radius: 999px; font-weight: 700; font-size: 16.5px; box-shadow: none;
+}
+:root[data-theme="wedding"] .seg span { border-radius: 12px; }
+:root[data-theme="wedding"] .seg span small { font-size: 13.5px; font-weight: 600; }
+:root[data-theme="wedding"] .seg input:checked + span, :root[data-theme="wedding"] .tabs button[aria-selected="true"] {
+  background: var(--btn-gold); color: #fffaf0; border-color: #6e5020; box-shadow: inset 0 1px 0 rgba(255, 240, 200, .35);
+}
+:root[data-theme="wedding"] .seg input:checked + span small { color: #f6ead0; }
+:root[data-theme="wedding"] .check input { accent-color: var(--accent); }
+
+/* ---------- buttons: rounded pills, deep champagne gold with ivory text, or gold outline ---------- */
+:root[data-theme="wedding"] .btn {
+  background: var(--btn-gold); color: #fffaf0; border: 1px solid #6e5020; border-radius: 999px;
+  font-weight: 700; font-size: 20px; letter-spacing: .02em; text-shadow: 0 1px 0 rgba(60, 40, 10, .35);
+}
+:root[data-theme="wedding"] .btn:active:not(:disabled) { transform: translateY(2px); }
+:root[data-theme="wedding"] .btn.ghost {
+  background: var(--card); color: var(--ink); border: 1.5px solid var(--line); text-shadow: none;
+  box-shadow: 0 2px 0 #d9c49a, 0 4px 10px rgba(107, 82, 51, .1);
+}
+:root[data-theme="wedding"] .btn.dark { background: #3a2f25; color: #fffaf0; border-color: #1f1812; box-shadow: 0 2px 0 #1f1812, 0 5px 12px rgba(40, 28, 16, .25); }
+:root[data-theme="wedding"] .btn.danger { background: linear-gradient(180deg, #ad4a42, #973a33); color: #fff; border-color: #6a2520; box-shadow: 0 2px 0 #6a2520, 0 5px 12px rgba(106, 37, 32, .2); }
+:root[data-theme="wedding"] .btn.ok { background: linear-gradient(180deg, #557459, #45614a); color: #fff; border-color: #2f4733; box-shadow: 0 2px 0 #2f4733, 0 5px 12px rgba(47, 71, 51, .2); }
+:root[data-theme="wedding"] .btn.sm { font-size: 16.5px; box-shadow: inset 0 1px 0 rgba(255, 240, 200, .4), 0 2px 0 #5f4519, 0 3px 8px rgba(107, 82, 51, .18); }
+:root[data-theme="wedding"] .btn.ghost.sm { box-shadow: 0 2px 0 #d9c49a; }
+:root[data-theme="wedding"] .btn.danger.sm { box-shadow: 0 2px 0 #6a2520; }
+:root[data-theme="wedding"] .btn.ok.sm { box-shadow: 0 2px 0 #2f4733; }
+:root[data-theme="wedding"] .btn.sm:active:not(:disabled) { transform: translateY(1px); }
+:root[data-theme="wedding"] .btn:disabled { opacity: .5; }
+
+/* ---------- pills + stats ---------- */
+:root[data-theme="wedding"] .pill { border: 1px solid var(--line); background: var(--card-2); color: var(--ink); font-size: 13px; font-weight: 700; letter-spacing: .08em; padding: 3px 11px; }
+:root[data-theme="wedding"] .pill.live { background: var(--ok); color: #fff; border-color: #2f4733; }
+:root[data-theme="wedding"] .pill.live::before { border-radius: 50%; }
+:root[data-theme="wedding"] .pill.upcoming { background: #7a5a24; color: #fff; border-color: #5f4519; }
+:root[data-theme="wedding"] .pill.ended { background: #74685d; color: #fff; border-color: #574d44; }
+:root[data-theme="wedding"] .stat { background: var(--card); border: 1px solid var(--gold); border-radius: 10px; box-shadow: inset 0 0 0 3px var(--card), inset 0 0 0 4px var(--gold-l); padding: 12px 4px; }
+:root[data-theme="wedding"] .stat b { font-size: 26px; font-weight: 700; color: #4a3a26; margin-bottom: 2px; }
+:root[data-theme="wedding"] .stat span { font-size: 13.5px; font-weight: 700; letter-spacing: .04em; }
+
+/* ---------- events list (host shell is Pixel; kept consistent if ever shown) ---------- */
+:root[data-theme="wedding"] .evitem { background: var(--card); border: 1px solid var(--gold); box-shadow: 0 3px 10px rgba(107, 82, 51, .1); }
+:root[data-theme="wedding"] .evitem .ev-ic { background: var(--card-2); border: 1px solid var(--gold); border-radius: 50%; }
+
+/* ---------- QR / codes / recovery ---------- */
+:root[data-theme="wedding"] .qrbox { position: relative; border: 1px solid var(--gold); border-radius: 8px; padding: 24px; box-shadow: inset 0 0 0 6px #fff, inset 0 0 0 7px var(--gold-l), 0 4px 14px rgba(107, 82, 51, .12); }
+:root[data-theme="wedding"] .qrbox::before, :root[data-theme="wedding"] .qrbox::after {
+  content: ""; position: absolute; width: 60px; height: 60px; background: var(--w-sprig) center / contain no-repeat; pointer-events: none;
+}
+:root[data-theme="wedding"] .qrbox::before { top: 0; left: 0; }
+:root[data-theme="wedding"] .qrbox::after { bottom: 0; right: 0; transform: rotate(180deg); }
+:root[data-theme="wedding"] .qrbox canvas { image-rendering: pixelated; }
+:root[data-theme="wedding"] .codebig { font-weight: 700; font-size: 32px; letter-spacing: .28em; color: #3f3226; border-top: 1px solid var(--gold); border-bottom: 1px solid var(--gold); max-width: 320px; margin: 8px auto 6px; padding: 6px 0 4px; }
+:root[data-theme="wedding"] .linkline { background: var(--card-2); border: 1px dashed var(--line); font-size: 14.5px; }
+:root[data-theme="wedding"] .recov { font-weight: 700; font-size: 24px; letter-spacing: .16em; background: var(--field); border: 1.5px dashed var(--line); color: #3f3226; }
+:root[data-theme="wedding"] .ok-box { background: var(--card-2); border: 1px solid var(--gold); box-shadow: inset 0 0 0 3px var(--card-2), inset 0 0 0 4px var(--gold-l); }
+:root[data-theme="wedding"] .ok-box b { font-weight: 700; }
+
+/* ---------- gallery ---------- */
+:root[data-theme="wedding"] .thumb { border: 3px solid #fffcf6; border-radius: 4px; box-shadow: 0 0 0 1px var(--gold), 0 2px 6px rgba(107, 82, 51, .12); background: var(--card-2); }
+:root[data-theme="wedding"] .thumb .n { background: rgba(255, 252, 246, .94); color: var(--ink); font-size: 13px; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
+:root[data-theme="wedding"] .thumb.dev { background: linear-gradient(180deg, #fbf3e6, #f1e4d0); }
+:root[data-theme="wedding"] .thumb.pending { background: var(--card-2); color: var(--ink-soft); font-size: 13px; }
+:root[data-theme="wedding"] .guest-h b { font-size: 19px; }
+:root[data-theme="wedding"] .selbar { background: var(--card); border: 1px solid var(--gold); box-shadow: 0 4px 12px rgba(107, 82, 51, .14); }
+:root[data-theme="wedding"] .selecting .thumb.on { outline-color: var(--danger); }
+:root[data-theme="wedding"] .thumb .ck { border: 1.5px solid var(--gold-d); border-radius: 50%; box-shadow: none; }
+:root[data-theme="wedding"] .modal { background: rgba(28, 22, 16, .93); }
+:root[data-theme="wedding"] .modal .mbar .t { font-weight: 700; font-size: 18px; }
+:root[data-theme="wedding"] .modal .mimg img { border: 4px solid #fffcf6; border-radius: 2px; box-shadow: 0 0 0 1px var(--gold); }
+
+/* ---------- dialogs, toast, misc ---------- */
+:root[data-theme="wedding"] .dialog { background: rgba(40, 30, 20, .5); }
+:root[data-theme="wedding"] .dialog .dlg-ic { border: 1px solid #6a2520; border-radius: 50%; box-shadow: 0 3px 10px rgba(106, 37, 32, .25); }
+:root[data-theme="wedding"] .dialog .dlg-msg { font-size: 20px; font-weight: 700; }
+:root[data-theme="wedding"] .dialog .dlg-note { background: var(--card-2); border: 1px dashed var(--line); font-weight: 700; font-size: 16px; }
+:root[data-theme="wedding"] .toast { background: #3a2f25; color: #fffaf0; border: 1px solid var(--gold); font-weight: 700; font-size: 17px; box-shadow: 0 8px 22px rgba(40, 28, 16, .3); }
+:root[data-theme="wedding"] .toast.err { background: var(--danger); color: #fff; border-color: #6a2520; }
+:root[data-theme="wedding"] .bar { border: 1px solid var(--line); background: var(--card-2); border-radius: 999px; }
+:root[data-theme="wedding"] .bar i { background: linear-gradient(180deg, #d9bd84, #a5844a); }
+:root[data-theme="wedding"] .err-box { background: var(--danger); border: 1px solid #6a2520; font-weight: 700; }
+:root[data-theme="wedding"] .spinner { border-radius: 50%; background: none; border: 3px solid var(--gold-l); border-top-color: var(--gold-d); animation: spin .9s linear infinite; }
+:root[data-theme="wedding"] .empty { color: var(--ink-soft); }
+:root[data-theme="wedding"] .foot, :root[data-theme="wedding"] .foot a { color: var(--ink-soft); }
+:root[data-theme="wedding"] .tp-card { background: var(--card); border: 1.5px solid var(--line); box-shadow: 0 3px 10px rgba(107, 82, 51, .1); }
+:root[data-theme="wedding"] .tp-card[aria-checked="true"] { background: #f8efdf; color: var(--ink); border-color: var(--gold-d); box-shadow: 0 0 0 3px var(--card), 0 0 0 5px var(--gold-d); }
+:root[data-theme="wedding"] .tp-card[aria-checked="true"] .tp-ck { background: var(--gold-d); border-color: var(--card); }
+:root[data-theme="wedding"] .tp-prev { border: 1px solid var(--gold); border-radius: 6px; }
+:root[data-theme="wedding"] .tp-txt b { font-size: 18px; font-weight: 700; }
+:root[data-theme="wedding"] .tp-txt small { font-size: 14.5px; }
+:root[data-theme="wedding"] .tp-card:focus-visible { box-shadow: var(--focus); }
+
+/* ---------- install step ---------- */
+:root[data-theme="wedding"] .inst-art { border: 1px solid var(--gold); background: var(--card-2); }
+:root[data-theme="wedding"] .inst-step { background: #fbf4e8; border: 1px solid var(--gold); }
+:root[data-theme="wedding"] .inst-txt p { font-size: 17.5px; }
+:root[data-theme="wedding"] .inst-n { background: var(--btn-gold); color: #fffaf0; border: 1px solid #6e5020; font-weight: 700; font-size: 17px; }
+:root[data-theme="wedding"] .inst-shot { border: 1px solid var(--gold); }
+:root[data-theme="wedding"] .inst-note, :root[data-theme="wedding"] .inst-hint { font-size: 16.5px; }
+:root[data-theme="wedding"] .inst-status { background: var(--card-2); border: 1px solid var(--gold); }
+:root[data-theme="wedding"] .inst-status.ok { background: var(--ok); color: #fff; border-color: #2f4733; }
+:root[data-theme="wedding"] .inst-ev b { color: #3f3226; }
+
+/* ================= camera screen: an ivory keepsake camera ================= */
+:root[data-theme="wedding"] .cam { background: var(--w-paper, none), var(--cam-bg); color: var(--ink); }
+:root[data-theme="wedding"] .cam-top .ev b { color: #3f3226; font-weight: 700; font-style: italic; font-size: 19px; }
+:root[data-theme="wedding"] .cam-top .ev span { color: var(--ink-soft); font-weight: 600; font-size: 15px; }
+:root[data-theme="wedding"] .counter {
+  background: var(--card); border: 1px solid var(--gold); border-radius: 10px; padding: 6px 12px 5px;
+  box-shadow: inset 0 0 0 3px var(--card), inset 0 0 0 4px var(--gold-l), 0 2px 8px rgba(107, 82, 51, .12);
+}
+:root[data-theme="wedding"] .counter b { font-weight: 700; font-size: 28px; line-height: 1; color: #4a3a26; text-shadow: none; font-variant-numeric: lining-nums; }
+:root[data-theme="wedding"] .counter span { color: var(--ink-soft); font-size: 11.5px; font-weight: 700; letter-spacing: .14em; }
+
+/* the viewfinder = a photo in an ivory mat with a gold edge; small florals in the corners */
+:root[data-theme="wedding"] .viewfinder {
+  border: 10px solid #fffcf6; border-radius: 6px; background: var(--cam-screen);
+  box-shadow: 0 0 0 1px var(--gold), 0 0 0 4px #fbf6ec, 0 0 0 5px var(--gold-l), 0 8px 20px rgba(107, 82, 51, .2);
+}
+:root[data-theme="wedding"] .vf-corners { display: none; }
+:root[data-theme="wedding"] .vf-osd.wd-vf { display: block; position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+:root[data-theme="wedding"] .wd-vf .wd-line { position: absolute; inset: 0; border: 1.5px solid var(--gold); box-shadow: inset 0 0 0 1px rgba(255, 250, 240, .35); }
+:root[data-theme="wedding"] .wd-vf .wd-c { position: absolute; width: clamp(44px, 13vw, 70px); aspect-ratio: 1; background: var(--w-sprig) center / contain no-repeat; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .25)); }
+:root[data-theme="wedding"] .wd-vf .tl { left: 0; top: 0; }
+:root[data-theme="wedding"] .wd-vf .tr { right: 0; top: 0; transform: scaleX(-1); }
+:root[data-theme="wedding"] .wd-vf .bl { left: 0; bottom: 0; transform: scaleY(-1); }
+:root[data-theme="wedding"] .wd-vf .br { right: 0; bottom: 0; transform: rotate(180deg); }
+:root[data-theme="wedding"] .viewfinder .msg { z-index: 3; color: #fffaf0; background: rgba(42, 35, 32, .55); }
+:root[data-theme="wedding"] .viewfinder .msg .btn.ghost { color: var(--ink); }
+
+/* filter buttons = small gold-outlined medallions */
+:root[data-theme="wedding"] .fbar { left: 44px; right: 44px; bottom: 12px; gap: 6px; z-index: 3; }
+:root[data-theme="wedding"] .fbtn { flex: 0 1 66px; }
+:root[data-theme="wedding"] .fdot {
+  display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; overflow: hidden;
+  background: radial-gradient(circle at 40% 32%, #ffffff 0%, #fdf8ef 60%, #f2e7d4 100%); border: 1.5px solid var(--gold);
+  box-shadow: 0 0 0 2px rgba(255, 252, 246, .7), 0 2px 6px rgba(0, 0, 0, .35); transition: none;
+}
+:root[data-theme="wedding"] .fdot svg { width: 30px; height: 30px; }
+:root[data-theme="wedding"] .fbtn.on .fdot { border: 2px solid var(--gold-d); box-shadow: 0 0 0 2px #fffcf6, 0 0 0 3.5px var(--gold), 0 2px 8px rgba(0, 0, 0, .35); transform: none; }
+:root[data-theme="wedding"] .fbtn:active .fdot { transform: scale(.95); }
+:root[data-theme="wedding"] .flbl { font-family: var(--font-body); font-size: 12.5px; font-weight: 700; letter-spacing: .03em; background: rgba(255, 252, 246, .92); color: var(--ink); border-radius: 999px; padding: 0 6px; }
+:root[data-theme="wedding"] .fbtn.on .flbl { background: var(--gold-d); color: #fffaf0; }
+:root[data-theme="wedding"] .fbtn:focus-visible .fdot { box-shadow: var(--focus); }
+:root[data-theme="wedding"] .cam-q { z-index: 3; top: 12px; left: 50%; transform: translateX(-50%); white-space: nowrap; max-width: calc(100% - 120px); overflow: hidden; text-overflow: ellipsis; background: rgba(255, 252, 246, .92); color: var(--ink); border-radius: 999px; font-size: 14px; font-weight: 700; padding: 3px 12px; }
+
+/* the deck: ivory paper with a gold double rule, pearl shutter with gold rings, minimal gold icon buttons */
+:root[data-theme="wedding"] .cam-deck { background: var(--w-paper, none), linear-gradient(180deg, #fdf8f0 0%, #f5eadb 100%); border-top: 0; padding-top: 48px; }
+:root[data-theme="wedding"] .cam-deck::before { height: 5px; background: none; border-top: 1px solid var(--gold); border-bottom: 1px solid var(--gold-l); }
+:root[data-theme="wedding"] .deck-label { top: 7px; gap: 10px; }
+:root[data-theme="wedding"] .deck-label .dk-brand { font-family: var(--font-script); font-size: 20px; line-height: 1; letter-spacing: 0; color: var(--gold-d); }
+:root[data-theme="wedding"] .deck-label i { width: 5px; height: 5px; background: var(--gold); transform: rotate(45deg); }
+:root[data-theme="wedding"] .deck-label span { font-family: var(--font-body); font-size: 12.5px; font-weight: 700; letter-spacing: .18em; color: var(--ink-soft); }
+:root[data-theme="wedding"] .cbtn {
+  width: 52px; height: 52px; border-radius: 50%; border: 1.5px solid var(--gold); color: var(--gold-d);
+  background: radial-gradient(circle at 40% 30%, #ffffff 0%, #fdf8ef 60%, #f1e5d1 100%);
+  box-shadow: 0 0 0 3px #fbf6ec, 0 0 0 4px var(--gold-l), 0 3px 8px rgba(107, 82, 51, .18);
+}
+:root[data-theme="wedding"] .cbtn svg { width: 25px; height: 25px; }
+:root[data-theme="wedding"] .cbtn:active { transform: translateY(1px); box-shadow: 0 0 0 3px #fbf6ec, 0 0 0 4px var(--gold-l), inset 0 2px 4px rgba(107, 82, 51, .2); }
+:root[data-theme="wedding"] .cbtn.on { background: var(--btn-gold); color: #fffaf0; border-color: #6e5020; }
+:root[data-theme="wedding"] .zbtn span { font-family: var(--font-body); font-weight: 700; font-size: 17px; letter-spacing: 0; color: var(--gold-d); }
+:root[data-theme="wedding"] .zbtn.on { background: radial-gradient(circle at 40% 30%, #ffffff 0%, #fdf8ef 60%, #f1e5d1 100%); border: 2px solid var(--gold-d); }
+:root[data-theme="wedding"] .zbtn.on span { color: #6f5124; }
+:root[data-theme="wedding"] .shutter {
+  width: 82px; height: 82px; border-radius: 50%; border: 0; margin-top: 2px;
+  background: radial-gradient(circle at 36% 30%, #ffffff 0%, #fdf9f2 30%, #efe5d6 68%, #ddccb2 100%);
+  box-shadow: 0 0 0 3px #e3cf9f, 0 0 0 4.5px #a5844a, 0 0 0 9px #fbf6ec, 0 0 0 10px #c5a467, 0 8px 16px 6px rgba(107, 82, 51, .16),
+    inset 0 -5px 10px rgba(140, 106, 51, .18), inset 0 4px 8px #fff;
+}
+:root[data-theme="wedding"] .shutter::after { content: ""; display: block; width: 30%; height: 18%; margin: 20% 0 0 24%; border-radius: 50%; background: rgba(255, 255, 255, .85); filter: blur(2px); transform: rotate(-25deg); }
+:root[data-theme="wedding"] .shutter:active:not(:disabled) { transform: translateY(2px); }
+:root[data-theme="wedding"] .shutter:disabled { filter: grayscale(.6); opacity: .55; }
+:root[data-theme="wedding"] .cam-deck .side { align-items: center; }
+
+@media (orientation: landscape) and (max-height: 560px) {
+  :root[data-theme="wedding"] .cam-deck { border-left: 0; padding-left: 54px; }
+  :root[data-theme="wedding"] .cam-deck::before { width: 5px; height: auto; border-top: 0; border-bottom: 0; border-left: 1px solid var(--gold); border-right: 1px solid var(--gold-l); }
+  :root[data-theme="wedding"] .deck-label { left: 14px; }
+  :root[data-theme="wedding"] .cbtn { width: 46px; height: 46px; }
+  :root[data-theme="wedding"] .shutter { width: 70px; height: 70px; }
+  :root[data-theme="wedding"] .viewfinder { border-width: 7px; }
+  :root[data-theme="wedding"] .fdot { width: 40px; height: 40px; }
+  :root[data-theme="wedding"] .fdot svg { width: 26px; height: 26px; }
+  :root[data-theme="wedding"] .wd-vf .wd-c { width: 40px; }
+  :root[data-theme="wedding"] .card h1, :root[data-theme="wedding"] .ev-name { font-size: 38px; }
+}
+/* narrow phones (320-380px) */
+@media (max-width: 380px) and (orientation: portrait) {
+  :root[data-theme="wedding"] .cam-deck { padding-left: 12px; padding-right: 12px; gap: 8px; }
+  :root[data-theme="wedding"] .cam-deck .side { gap: 10px; }
+  :root[data-theme="wedding"] .cbtn { width: 46px; height: 46px; }
+  :root[data-theme="wedding"] .shutter { width: 72px; height: 72px; }
+  :root[data-theme="wedding"] .card { padding: 22px 18px; }
+  :root[data-theme="wedding"] .card h1, :root[data-theme="wedding"] .ev-name { font-size: 38px; }
+}
+@media (min-width: 760px) and (min-height: 640px) {
+  :root[data-theme="wedding"] .cam { border-left: 1px solid var(--gold); border-right: 1px solid var(--gold); box-shadow: 0 0 40px rgba(107, 82, 51, .15); }
+}
+@media print {
+  :root[data-theme="wedding"] .page::before, :root[data-theme="wedding"] .page::after { display: none; }
+}

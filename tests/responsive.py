@@ -26,7 +26,8 @@ os.makedirs(OUT, exist_ok=True)
 PORT = int(os.environ.get("RSP_PORT", "8093"))
 BASE = f"http://localhost:{PORT}/"
 API = "https://luyyfrhhjiczvugkjblq.supabase.co/functions/v1/api"
-THEME = os.environ.get("RSP_THEME", "pixel")  # v1.0.13: event theme of every mocked event (pixel | digicam)
+THEME = os.environ.get("RSP_THEME", "pixel")  # v1.0.13: event theme of every mocked event (pixel | digicam | wedding v1.0.19)
+PICK = os.environ.get("RSP_PICK", "wedding" if THEME == "wedding" else "digicam")  # theme clicked in screen 28
 
 AND_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 IOS_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
@@ -191,7 +192,7 @@ CHECK_JS = r"""
     }
   }
   // flex/grid siblings overlapping each other
-  document.querySelectorAll('.row, .btngrid, .guest-h, .mbar, .cam-top, .cam-deck, .tabs, .stats, .seg, .stepper, .topbar, .selbar, .sel-btns, .galbar, .theme-pick, .zrock, .osd-top, .osd-sub').forEach(c => {
+  document.querySelectorAll('.row, .btngrid, .guest-h, .mbar, .cam-top, .cam-deck, .tabs, .stats, .seg, .stepper, .topbar, .selbar, .sel-btns, .galbar, .theme-pick, .zrock, .osd-top, .osd-sub, .fbar').forEach(c => {
     if (!vis(c)) return;
     const k = [...c.children].filter(vis).map(e => [e, e.getBoundingClientRect()]);
     for (let i = 0; i < k.length; i++) for (let j = i + 1; j < k.length; j++) {
@@ -245,8 +246,8 @@ def s_selconfirm(page):
     s_select(page); page.click("#seldel"); page.wait_for_selector(".dialog .dlg-note"); page.wait_for_timeout(200)
 def s_viewerdel(page):
     s_viewer(page); page.click("#vdel"); page.wait_for_selector(".dialog"); page.wait_for_timeout(200)
-def s_themepick(page):  # v1.0.13: theme picker in the new event form, Digicam picked
-    go(page, "#/new", "#tp-new"); page.click("#tp-new [data-tid=digicam]"); page.locator("#tp-new").scroll_into_view_if_needed(); page.wait_for_timeout(200)
+def s_themepick(page):  # v1.0.13: theme picker in the new event form, Digicam (or RSP_PICK) picked
+    go(page, "#/new", "#tp-new"); page.click(f"#tp-new [data-tid={PICK}]"); page.locator("#tp-new").scroll_into_view_if_needed(); page.wait_for_timeout(200)
 def s_camflash(page):  # camera with the flash toggle on (OSD flash icon in digicam)
     go(page, "#/e/CAM001/cam", "#shoot", auth=False, wait=1500)
     page.evaluate("() => { const f = document.querySelector('#flash'); f.hidden = false; f.click(); }"); page.wait_for_timeout(200)
@@ -322,7 +323,7 @@ def main():
             rp = os.path.join(OUT, vname, "report.json")
             report = json.load(open(rp)) if os.path.exists(rp) else {}
             for sname, fn in SCREENS:
-                if SCF and SCF not in sname: continue
+                if SCF and not re.search(SCF, sname): continue  # substring or regex
                 try:
                     fn(page)
                     res = page.evaluate(CHECK_JS)

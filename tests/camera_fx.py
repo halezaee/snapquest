@@ -13,8 +13,8 @@ from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.dirname(HERE)
 ENGINE = os.environ.get("ENGINE", "chromium"); PART = os.environ.get("FX_PART", "all")
-THEME = os.environ.get("FX_THEME", "pixel")  # v1.0.13: event theme of the mocked event (pixel | digicam)
-OUT = os.path.join(APP, "..", "screenshots", "v114-" + ENGINE + ("" if THEME == "pixel" else "-" + THEME)); os.makedirs(OUT, exist_ok=True)
+THEME = os.environ.get("FX_THEME", "pixel")  # v1.0.13: event theme of the mocked event (pixel | digicam | wedding v1.0.19)
+OUT = os.path.join(APP, "..", "screenshots", "v119-" + ENGINE + ("" if THEME == "pixel" else "-" + THEME)); os.makedirs(OUT, exist_ok=True)
 GLFPS = 20  # headless = software GL (SwiftShader / WebKit software compositing): the compositor, not our code, caps rAF here
 PORT = int(os.environ.get("FX_PORT", "8131")); BASE = f"http://localhost:{PORT}/"
 SB = "https://luyyfrhhjiczvugkjblq.supabase.co"; API = SB + "/functions/v1/api"
@@ -318,8 +318,15 @@ LAYOUT_JS = r"""() => { const R = (e) => e.getBoundingClientRect(), vf = R(docum
     if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push('deck overlap ' + deck[i][0] + ' / ' + deck[j][0]); }
   deck.forEach(([n, r]) => { if (r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5 || r.left < -0.5) out.push('deck offscreen ' + n); });
   const z = document.querySelector('#zoom'); if (z && !z.hidden && z.scrollWidth > z.clientWidth + 1) out.push('zoom text overflow');
-  // v1.0.13 digicam: W/T rocker halves are real tap targets; LCD OSD stays inside the screen, clear of the filter buttons
-  document.querySelectorAll('#zrock:not([hidden]) .zside').forEach((b) => { const r = R(b); if (r.width && (r.width < 44 || r.height < 44)) out.push('small rocker ' + b.id + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)); });
+  // v1.0.19: every visible deck control (gallery, flash, zoom, flip, shutter) is a >= 44 px tap target; no W/T rocker any more
+  deck.forEach(([n, r]) => { if (r.width && (r.width < 44 || r.height < 44)) out.push('small deck control ' + n + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)); });
+  if (document.querySelector('#zt, #zw, .zside')) out.push('W/T rocker still in the markup');
+  // v1.0.19 wedding: the floral corners + gold line of the photo mat stay inside the screen, clear of the filter buttons
+  [...document.querySelectorAll('.wd-vf .wd-c, .wd-vf .wd-line')].forEach((e) => { const r = R(e); if (!r.width) return;
+    if (r.left < vf.left - 0.5 || r.right > vf.right + 0.5 || r.top < vf.top - 0.5 || r.bottom > vf.bottom + 0.5) out.push('wedding overlay outside screen ' + e.className);
+    if (e.classList.contains('wd-c')) document.querySelectorAll('.fbtn').forEach((b) => [b.querySelector('.fdot'), b.querySelector('.flbl')].forEach((q) => { const d = R(q);
+      if (d.left < r.right - 1 && r.left < d.right - 1 && d.top < r.bottom - 1 && r.top < d.bottom - 1) out.push('floral corner over filter button ' + e.className + ' ' + b.dataset.f); })); });
+  if (document.documentElement.dataset.theme === 'wedding' && document.querySelectorAll('.wd-vf .wd-c').length !== 4) out.push('wedding: 4 floral corners expected');
   const vis = (e) => { const r = R(e); return getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden' && r.width > 0 && r.height > 0; };
   const osd = [...document.querySelectorAll('.vf-osd .osd-top, .vf-osd .osd-sub, .vf-osd .osd-zbar, .vf-osd .osd-af')].filter(vis).map((e) => [e.className, R(e)]);
   osd.forEach(([n, r]) => { if (r.left < vf.left - 0.5 || r.right > vf.right + 0.5 || r.top < vf.top - 0.5 || r.bottom > vf.bottom + 0.5) out.push('osd outside screen ' + n);
@@ -635,12 +642,18 @@ def main():
                     ok(f"layout {name} [{fid}] clean", not issues, issues)
                 if THEME == "digicam":
                     osd = lambda: p.evaluate("() => [document.querySelector('#osd-n').textContent, document.querySelector('#osd-f').textContent, document.querySelector('#osd-z').textContent, document.querySelector('#cnt').textContent]")
-                    o = osd(); ok(f"digicam {name}: LCD OSD shows shots left, filter, zoom", o[0] == str(int(o[3])) and o[1] == "B&W" and o[2] == "1.0x", o)
+                    o = osd(); ok(f"digicam {name}: LCD OSD shows shots left, filter, zoom", o[0] == str(int(o[3])) and o[1] == "B&W" and o[2] == "1x", o)
                     if name == "360x780-t150":
-                        p.click("#zt"); p.wait_for_timeout(700); a = (p.inner_text("#zoom").strip(), osd()[2], p.is_disabled("#zt"))
-                        p.click("#zw"); p.wait_for_timeout(700); p.click("#zw"); p.wait_for_timeout(1200); b = (p.inner_text("#zoom").strip(), osd()[2], p.is_disabled("#zw"))
-                        ok("digicam W/T rocker: T -> 2x (T end dimmed), W W -> .5x (W end dimmed), OSD follows", a == ("2x", "2.0x", True) and b == (".5x", "0.5x", True), (a, b))
-                        p.click("#zt"); p.wait_for_timeout(1200)
+                        # v1.0.19: one round rubber zoom button cycling the lenses; its label + the LCD show the current lens
+                        zinfo = p.evaluate("""() => { const z = document.querySelector('#zoom'), r = z.getBoundingClientRect(), s = getComputedStyle(z);
+                          return { vis: !z.hidden && !document.querySelector('#zrock').hidden, w: r.width, h: r.height, round: s.borderTopLeftRadius, bg: s.backgroundImage.slice(0, 15), rocker: !!document.querySelector('#zt, #zw') }; }""")
+                        ok("digicam zoom: one round rubber button >= 44 px, no W/T rocker", zinfo["vis"] and zinfo["w"] >= 44 and zinfo["h"] >= 44 and zinfo["round"] == "50%" and zinfo["bg"].startswith("radial") and not zinfo["rocker"], zinfo)
+                        seq = [(p.inner_text("#zoom").strip(), osd()[2])]
+                        for _ in range(3): p.click("#zoom"); p.wait_for_timeout(1200); seq.append((p.inner_text("#zoom").strip(), osd()[2]))
+                        ok("digicam zoom button cycles 1x -> 2x -> .5x -> 1x (label = lens, LCD follows)", seq == [("1x", "1x"), ("2x", "2x"), (".5x", ".5x"), ("1x", "1x")], seq)
+                        p.click("#flip"); p.wait_for_timeout(1500)
+                        ok("digicam zoom hidden on the front camera", p.evaluate("() => document.querySelector('#zrock').hidden && document.querySelector('#zoom').hidden"))
+                        p.click("#flip"); p.wait_for_timeout(1500)
                 p.click(".fbtn[data-f=dazz]"); p.wait_for_timeout(600)
                 p.screenshot(path=os.path.join(OUT, f"layout-{name}.png"))
                 ok(f"no page errors ({name})", not errs, errs[:3]); c.close()

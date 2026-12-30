@@ -6,6 +6,8 @@ import json, os, sys, time, urllib.request, urllib.error, urllib.parse
 from playwright.sync_api import sync_playwright, expect
 
 PHASE = sys.argv[1]
+TH = os.environ.get("E2E_THEME", "wedding")  # v1.0.19: theme the host picks for the test event (wedding | digicam)
+THN = {"wedding": "Wedding", "digicam": "Digicam"}[TH]
 BASE = sys.argv[2] if len(sys.argv) > 2 else "http://localhost:8080/"
 SHOTS = os.environ.get("SQ_SHOTS", "/workspace/projects/82f40e21-1daf-40b7-b2c3-afec0bd07420/screenshots")
 API = "https://luyyfrhhjiczvugkjblq.supabase.co/functions/v1/api"
@@ -173,12 +175,12 @@ with sync_playwright() as p:
         # end time: later today in MYT is unreliable near midnight -> use tomorrow 23:00
         tomorrow = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 8 * 3600 + 86400))
         pg.fill("#d", tomorrow); pg.fill("#et", "23:00")
-        # event theme (v1.0.13): two cards with mini previews, Pixel by default; host picks Digicam
-        ok("new event form: theme picker has Pixel + Digicam cards with previews, Pixel selected",
-           pg.locator("#tp-new .tp-card").count() == 2 and pg.locator("#tp-new .tp-prev svg").count() == 2
-           and pg.get_attribute("#tp-new [data-tid=pixel]", "aria-checked") == "true" and pg.get_attribute("#tp-new [data-tid=digicam]", "aria-checked") == "false")
-        pg.click("#tp-new [data-tid=digicam]"); pg.wait_for_timeout(150)
-        ok("host picks Digicam (host form page itself stays pixel)", pg.get_attribute("#tp-new [data-tid=digicam]", "aria-checked") == "true"
+        # event theme (v1.0.13; v1.0.19 three cards): mini previews, Pixel by default; host picks TH (Wedding)
+        ok("new event form: theme picker has Pixel + Digicam + Wedding cards with previews, Pixel selected",
+           pg.locator("#tp-new .tp-card").count() == 3 and pg.locator("#tp-new .tp-prev svg").count() == 3
+           and [pg.get_attribute(f"#tp-new [data-tid={k}]", "aria-checked") for k in ("pixel", "digicam", "wedding")] == ["true", "false", "false"])
+        pg.click(f"#tp-new [data-tid={TH}]"); pg.wait_for_timeout(150)
+        ok(f"host picks {THN} (host form page itself stays pixel)", pg.get_attribute(f"#tp-new [data-tid={TH}]", "aria-checked") == "true"
            and pg.get_attribute("#tp-new [data-tid=pixel]", "aria-checked") == "false" and theme(pg) == "pixel", theme(pg))
         pg.locator("#tp-new").scroll_into_view_if_needed(); pg.wait_for_timeout(150); shot(pg, "03a-host-theme-picker")
         shot(pg, "03-host-create")
@@ -188,7 +190,7 @@ with sync_playwright() as p:
         code = pg.inner_text(".codebig").strip()
         st["code"] = code
         ok("event created; QR + code shown", len(code) == 6, code)
-        ok("event dashboard uses the event's theme (digicam)", theme(pg) == "digicam", theme(pg))
+        ok(f"event dashboard uses the event's theme ({TH})", theme(pg) == TH, theme(pg))
         shot(pg, "04-host-qr")
         st["jwt"] = host_jwt(pg)
         # second event, instant reveal, via API with the same host account
@@ -197,26 +199,30 @@ with sync_playwright() as p:
         ok("event created without a theme gets Pixel", r["event"].get("theme") == "pixel", r["event"].get("theme"))
         st["code_instant"] = r["event"]["code"]
         s, r = api("host_event", {"code": code}, st["jwt"])
-        ok("theme chosen in the form is stored on the event (digicam)", r["event"].get("theme") == "digicam", r["event"].get("theme"))
+        ok(f"theme chosen in the form is stored on the event ({TH})", r["event"].get("theme") == TH, r["event"].get("theme"))
         # Settings: theme picker shows the saved theme; switch to Pixel, save, then back to Digicam
         pg.goto(BASE + f"#/ev/{code}?tab=settings"); pg.wait_for_selector("#tp-set"); pg.wait_for_timeout(300)
         ok("v1.0.14: Settings has no stamp-colour section (theme picker still there)", pg.is_visible("#tp-set") and pg.evaluate("!document.querySelector('#sp-new, #sp-set, #sp-save, .stamp-prev, .swatches, .warn-box') && !/Cop nama majlis|Warna kotak|Warna tulisan/.test(document.body.innerText)"))
-        ok("settings: theme picker shows Digicam, Save disabled until changed; page in digicam",
-           pg.get_attribute("#tp-set [data-tid=digicam]", "aria-checked") == "true" and pg.is_disabled("#tp-save") and theme(pg) == "digicam", theme(pg))
+        ok(f"settings: theme picker shows {THN}, Save disabled until changed; page in {TH}",
+           pg.locator("#tp-set .tp-card").count() == 3 and pg.get_attribute(f"#tp-set [data-tid={TH}]", "aria-checked") == "true" and pg.is_disabled("#tp-save") and theme(pg) == TH, theme(pg))
         pg.locator("#tp-set").scroll_into_view_if_needed(); shot(pg, "11c-host-settings-theme")
         pg.click("#tp-set [data-tid=pixel]"); pg.wait_for_timeout(150)
         ok("settings: picking another theme enables Save", not pg.is_disabled("#tp-save"))
         pg.click("#tp-save"); pg.wait_for_function("document.documentElement.getAttribute('data-theme') === 'pixel' && document.querySelector('#tp-save') && document.querySelector('#tp-save').disabled", timeout=15000)
         s, r = api("host_event", {"code": code}, st["jwt"])
         ok("host saves Pixel from Settings (stored, dashboard switches to pixel)", r["event"].get("theme") == "pixel" and theme(pg) == "pixel", (r["event"].get("theme"), theme(pg)))
-        pg.click("#tp-set [data-tid=digicam]"); pg.click("#tp-save")
-        pg.wait_for_function("document.documentElement.getAttribute('data-theme') === 'digicam' && document.querySelector('#tp-save') && document.querySelector('#tp-save').disabled", timeout=15000)
+        pg.click(f"#tp-set [data-tid={TH}]"); pg.click("#tp-save")
+        pg.wait_for_function(f"document.documentElement.getAttribute('data-theme') === '{TH}' && document.querySelector('#tp-save') && document.querySelector('#tp-save').disabled", timeout=15000)
         s, r = api("host_event", {"code": code}, st["jwt"])
-        ok("host switches back to Digicam (stored, dashboard in digicam)", r["event"].get("theme") == "digicam" and theme(pg) == "digicam", (r["event"].get("theme"), theme(pg)))
+        ok(f"host switches back to {THN} (stored, dashboard in {TH})", r["event"].get("theme") == TH and theme(pg) == TH, (r["event"].get("theme"), theme(pg)))
+        if TH == "wedding":
+            wl = pg.evaluate("""() => ({ css: !!document.querySelector('link[rel=stylesheet][href="css/themes/wedding.css"]'), vars: !!getComputedStyle(document.documentElement).getPropertyValue('--w-sprig'),
+              h1: getComputedStyle(document.querySelector('.ev-name')).fontFamily, body: getComputedStyle(document.body).fontFamily })""")
+            ok("wedding dashboard: wedding CSS + floral images loaded, event name in script, body in serif", wl["css"] and wl["vars"] and "SQScript" in wl["h1"] and "SQSerif" in wl["body"], wl)
         pg.goto(BASE + "#/events"); pg.wait_for_selector(".evitem", timeout=15000)
         ok("My events (host shell) stays pixel", theme(pg) == "pixel", theme(pg))
         pg.goto(BASE + f"#/ev/{code}?tab=gallery"); pg.wait_for_selector("#tabbody", timeout=15000); pg.wait_for_timeout(400)
-        ok("opening the event's dashboard again switches to its theme", theme(pg) == "digicam", theme(pg))
+        ok("opening the event's dashboard again switches to its theme", theme(pg) == TH, theme(pg))
         shot(pg, "11d-host-dashboard-empty")
         c.storage_state(path=path); save()
 
@@ -225,7 +231,7 @@ with sync_playwright() as p:
         # Guest A (Android-like)
         c, pg, path = ctx(b, "guestA", fresh=True)
         pg.goto(BASE + "?e=" + code); pass_install(pg, "android"); pg.wait_for_selector("#f-join", timeout=15000)
-        ok("guest join page (QR link) shows the event's theme (digicam)", theme(pg) == "digicam" and pg.evaluate("getComputedStyle(document.querySelector('.card > h1')).fontFamily").find("SQMono") >= 0, theme(pg))
+        ok(f"guest join page (QR link) shows the event's theme ({TH})", theme(pg) == TH and pg.evaluate("getComputedStyle(document.querySelector('.card > h1')).fontFamily").find({"digicam": "SQMono", "wedding": "SQScript"}[TH]) >= 0, theme(pg))
         pg.wait_for_timeout(300); shot(pg, "05-guest-join")
         pg.fill("#gn", "Aina"); pg.click("#j-go")
         pg.wait_for_selector("#vid", timeout=15000); pg.wait_for_function("document.querySelector('#vid').videoWidth > 0", timeout=15000)
@@ -235,8 +241,12 @@ with sync_playwright() as p:
         ok("v1.0.14: guest viewfinder stamp = 'NAME - DD.MM.YYYY' (orange LCD, no colour settings)", pg.evaluate("document.querySelector('#pv').dataset.stamp") == want
            and not pg.evaluate("'stampColors' in document.querySelector('#pv').dataset"), (pg.evaluate("document.querySelector('#pv').dataset.stamp"), want))
         pg.wait_for_timeout(600); shot(pg, "06-guest-camera")
-        ok("guest camera in digicam: LCD OSD shows shots left + filter, W/T rocker", theme(pg) == "digicam" and pg.is_visible(".vf-osd") and pg.inner_text("#osd-n").strip() == str(int(pg.inner_text("#cnt")))
-           and pg.inner_text("#osd-f").strip().upper() in ("DAZZ", "VIVID", "B&W") and pg.locator("#zrock").count() == 1, (theme(pg), pg.inner_text("#osd-n")))
+        if TH == "digicam":
+            ok("guest camera in digicam: LCD OSD shows shots left + filter, one zoom button (no W/T rocker)", theme(pg) == "digicam" and pg.is_visible(".vf-osd") and pg.inner_text("#osd-n").strip() == str(int(pg.inner_text("#cnt")))
+               and pg.inner_text("#osd-f").strip().upper() in ("DAZZ", "VIVID", "B&W") and pg.locator("#zrock").count() == 1 and pg.locator("#zt, #zw").count() == 0, (theme(pg), pg.inner_text("#osd-n")))
+        else:
+            ok("guest camera in wedding: gold photo-mat overlay with 4 floral corners, pearl shutter, one zoom button", theme(pg) == "wedding" and pg.is_visible(".wd-vf") and pg.locator(".wd-vf .wd-c").count() == 4
+               and pg.evaluate("getComputedStyle(document.querySelector('#shoot')).backgroundImage").startswith("radial") and pg.locator("#zt, #zw").count() == 0, theme(pg))
         take_photos(pg, 3)
         ok("guest A uploads 3 shots", wait_uploaded(pg, code))
         pg.wait_for_timeout(800)
@@ -245,10 +255,10 @@ with sync_playwright() as p:
         pg.goto(BASE + f"#/e/{code}/roll"); pg.wait_for_selector(".recov")
         st["rcA"] = pg.inner_text(".recov").strip()
         ok("roll shows 'developing' before end (after-event mode)", pg.locator(".thumb.dev").count() == 3 and pg.locator(".thumb img").count() == 0)
-        ok("guest roll in the event's theme (digicam)", theme(pg) == "digicam", theme(pg))
+        ok(f"guest roll in the event's theme ({TH})", theme(pg) == TH, theme(pg))
         shot(pg, "07-guest-roll-developing")
         pg.goto(BASE + f"#/recover/{code}"); pg.wait_for_selector("#f-rc")
-        ok("recovery page for the event in its theme (digicam)", theme(pg) == "digicam", theme(pg)); shot(pg, "07b-guest-recover")
+        ok(f"recovery page for the event in its theme ({TH})", theme(pg) == TH, theme(pg)); shot(pg, "07b-guest-recover")
         pg.goto(BASE + "#/"); pg.wait_for_selector("#f-code")
         ok("app landing without an event stays pixel", theme(pg) == "pixel", theme(pg))
         c.storage_state(path=path); c.close()
@@ -259,7 +269,7 @@ with sync_playwright() as p:
         pass_install(pg); pg.wait_for_selector("#f-join")
         pg.fill("#gn", "Ben"); pg.click("#j-go")
         pg.wait_for_function("document.querySelector('#vid') && document.querySelector('#vid').videoWidth > 0", timeout=15000)
-        ok("guest B (iPhone) camera in digicam", theme(pg) == "digicam", theme(pg))
+        ok(f"guest B (iPhone) camera in {TH}", theme(pg) == TH, theme(pg))
         take_photos(pg, 2)
         ok("guest B uploads 2 shots", wait_uploaded(pg, code))
         st["gtB"] = ls(pg, "sq_g_" + code)
@@ -306,13 +316,14 @@ with sync_playwright() as p:
         s2, r2 = api("update_event", {"code": code, "theme": "pixel"}, gtA)
         s3, r3 = api("update_event", {"code": code, "theme": "pixel"})
         s4, r4 = api("host_event", {"code": code}, jwt)
-        ok("only the host can change the theme (other host 404, guest / anon 401, theme unchanged)", s == 404 and s2 == 401 and s3 == 401 and r4["event"]["theme"] == "digicam", (s, s2, s3, r4["event"]["theme"]))
-        badt = [api("update_event", {"code": code, "theme": v}, jwt) for v in ("neon", "pixel;drop", "<script>", 123, "digicam2")]
+        ok("only the host can change the theme (other host 404, guest / anon 401, theme unchanged)", s == 404 and s2 == 401 and s3 == 401 and r4["event"]["theme"] == TH, (s, s2, s3, r4["event"]["theme"]))
+        badt = [api("update_event", {"code": code, "theme": v}, jwt) for v in ("neon", "pixel;drop", "<script>", 123, "digicam2", "weddings", "wedding;drop", "wed ding")]
         s5, r5 = api("create_event", {"name": "X", "event_date": "2030-01-01", "end_time": "23:00", "cameras": 1, "theme": "retro"}, jwt)
+        s5b, r5b = api("create_event", {"name": "X", "event_date": "2030-01-01", "end_time": "23:00", "cameras": 1, "theme": "wedding-gold"}, jwt)
         s6, r6 = api("host_event", {"code": code}, jwt)
-        ok("invalid themes rejected (400 bad_theme, create + update), nothing changed", all(x[0] == 400 and x[1].get("error") == "bad_theme" for x in badt) and s5 == 400 and r5.get("error") == "bad_theme" and r6["event"]["theme"] == "digicam", ([x[0] for x in badt], s5, r5))
+        ok("invalid themes rejected (400 bad_theme, create + update), nothing changed", all(x[0] == 400 and x[1].get("error") == "bad_theme" for x in badt) and s5 == 400 and r5.get("error") == "bad_theme" and s5b == 400 and r5b.get("error") == "bad_theme" and r6["event"]["theme"] == TH, ([x[0] for x in badt], s5, r5, s5b))
         s7, r7 = api("event_public", {"code": code}); s8, r8 = api("guest_me", {"gt": gtA})
-        ok("guests receive the theme (event_public + guest_me)", r7["event"].get("theme") == "digicam" and r8["event"].get("theme") == "digicam", (r7["event"].get("theme"), r8["event"].get("theme")))
+        ok("guests receive the theme (event_public + guest_me)", r7["event"].get("theme") == TH and r8["event"].get("theme") == TH, (r7["event"].get("theme"), r8["event"].get("theme")))
         # storage is private: no public URL, REST can't read the private schema
         s, r = api("host_event", {"code": code}, jwt)
         path0 = r["guests"][0]["photos"][0]["url"].split("/object/sign/photos/")[1].split("?")[0]

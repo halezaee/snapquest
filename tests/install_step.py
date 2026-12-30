@@ -160,7 +160,7 @@ def checks(b):
 def shots(b):
     devs = [("android-360-t150", R.mob(360, 780, R.AND_UA, 2), 1.5), ("iphone12", R.mob(390, 844, R.IOS_UA, 3), 1.0), ("land-844x390", R.mob(844, 390, R.IOS_UA, 3), 1.0)]
     variants = [("1-android", "android", True), ("2-android-noprompt", "android", False), ("3-ios-safari", "ios-safari", False), ("4-ios-inapp", "ios-inapp", False), ("5-ios-chrome", "ios-chrome", False)]
-    for theme in ("pixel", "digicam"):
+    for theme in [t for t in os.environ.get("INST_THEMES", "pixel,digicam,wedding").split(",") if t]:  # v1.0.19 + wedding
         R.THEME = theme
         for dname, prof, scale in devs:
             c, p = context(b, prof, scale=scale)

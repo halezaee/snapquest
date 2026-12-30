@@ -2,6 +2,7 @@
 // :root[data-theme="<id>"]) + js/themes/<id>.js exporting the same art functions:
 //   heroScene(), cameraArt(cls), cameraDeckLabel(shots), developingArt(), icon(name), filterIcon(id), googleIcon(), logo(a,b),
 //   osd() (camera viewfinder overlay, may be ""), osdIcon(name), themeThumb() (mini preview for the host's theme picker), poster{...}
+//   (poster.draw(ctx, opts) = the theme's own poster layout), cssVars() (optional: images for the stylesheet, v1.0.19)
 // App code only ever calls art("name", ...) and never touches theme colours directly.
 // v1.0.13: the theme is chosen by the host PER EVENT (events.theme), CSS scoped by :root[data-theme].
 // v1.0.18: only the default theme loads at start-up. Another theme's CSS + art module load on demand: loadTheme(id)
@@ -10,9 +11,9 @@
 import * as pixel from "./themes/pixel.js";
 
 const THEMES = { pixel };
-const LOAD = { digicam: () => import("./themes/digicam.js") };
+const LOAD = { digicam: () => import("./themes/digicam.js"), wedding: () => import("./themes/wedding.js") };
 export const DEFAULT_THEME = "pixel";
-export const THEME_IDS = ["pixel", "digicam"];
+export const THEME_IDS = ["pixel", "digicam", "wedding"];
 let current = DEFAULT_THEME;
 const pending = {};
 
@@ -39,8 +40,12 @@ export async function useTheme(id) { applyTheme(await loadTheme(id)); }
 export function applyTheme(id) {
   if (!THEMES[id]) id = DEFAULT_THEME;
   if (id === current && document.documentElement.getAttribute("data-theme") === id) return;
+  // v1.0.19: a theme may hand the stylesheet images drawn in JS (cssVars(): custom property -> url(...)), set on <html> while it is on
+  const root = document.documentElement;
+  const prev = THEMES[current]?.cssVars?.(); if (prev) for (const k in prev) root.style.removeProperty(k);
   current = id;
-  document.documentElement.setAttribute("data-theme", id);
+  const vars = THEMES[id].cssVars?.(); if (vars) for (const k in vars) root.style.setProperty(k, vars[k]);
+  root.setAttribute("data-theme", id);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue("--sky-top").trim() || meta.content;
 }

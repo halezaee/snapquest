@@ -64,7 +64,12 @@ export function icon(name) {
   const W = "currentColor";
   if (name === "flash") c.r(8, 1, 3, 2, W).r(7, 3, 3, 2, W).r(5, 5, 7, 2, W).r(7, 7, 3, 2, W).r(6, 9, 3, 2, W).r(5, 11, 3, 2, W).r(5, 13, 2, 2, W);
   else if (name === "flip") c.r(3, 3, 9, 2, W).r(10, 1, 2, 6, W).r(12, 2, 1, 4, W).r(4, 11, 9, 2, W).r(4, 9, 2, 6, W).r(3, 10, 1, 4, W).r(1, 5, 2, 4, W).r(13, 7, 2, 4, W);
-  else if (name === "roll") c.r(2, 3, 9, 10, W).r(4, 5, 5, 6, "rgba(0,0,0,.6)").r(11, 5, 4, 2, W).r(11, 9, 4, 2, W).r(5, 6, 1, 1, W);
+  else if (name === "roll") { // v1.0.19 gallery: a photo (frame, mountain, sun) with a second photo stacked behind
+    c.r(4, 1, 11, 1, W).r(14, 1, 1, 10, W).r(4, 2, 1, 2, W).r(13, 10, 1, 1, W); // back photo: top + right edge peeking out
+    c.r(1, 4, 12, 1, W).r(1, 14, 12, 1, W).r(1, 4, 1, 11, W).r(12, 4, 1, 11, W); // front frame
+    c.r(8, 6, 2, 2, W); // sun
+    c.r(5, 9, 1, 1, W).r(4, 10, 3, 1, W).r(9, 10, 1, 1, W).r(3, 11, 5, 1, W).r(8, 11, 3, 1, W).r(2, 12, 10, 2, W); // two mountains
+  }
   else if (name === "back") c.r(2, 7, 12, 2, W).r(4, 5, 2, 2, W).r(6, 3, 2, 2, W).r(4, 9, 2, 2, W).r(6, 11, 2, 2, W);
   else if (name === "dl") c.r(7, 1, 2, 9, W).r(4, 7, 2, 2, W).r(10, 7, 2, 2, W).r(5, 8, 6, 2, W).r(6, 10, 4, 1, W).r(2, 13, 12, 2, W);
   else if (name === "trash") c.r(6, 1, 4, 2, W).r(2, 3, 12, 2, W).r(3, 6, 10, 2, W).r(3, 6, 2, 9, W).r(11, 6, 2, 9, W).r(3, 13, 10, 2, W).r(7, 8, 2, 5, W);

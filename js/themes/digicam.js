@@ -145,8 +145,7 @@ export function osd() {
       <span class="osd-i osd-batt">${osdIcon("battery")}</span><span class="osd-i osd-sd">${osdIcon("sd")}</span><span class="osd-i osd-mode">${osdIcon("mode")}</span><span class="osd-i osd-fl">${osdIcon("flash")}</span>
       <span class="osd-sp"></span><span class="osd-cnt">[<b id="osd-n">24</b>]</span>
     </div>
-    <div class="osd-sub"><span id="osd-f">DAZZ</span><span class="osd-sp"></span><span id="osd-z">1.0x</span></div>
-    <div class="osd-zbar"><i>W</i><span><em id="osd-zk"></em></span><i>T</i></div>
+    <div class="osd-sub"><span id="osd-f">DAZZ</span><span class="osd-sp"></span><span id="osd-z">1x</span></div>
     <div class="osd-af"><i></i><i></i><i></i><i></i></div>
   </div>`;
 }

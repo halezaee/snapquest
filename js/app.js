@@ -546,9 +546,15 @@ async function drawQrCanvas(canvas, text, scale) {
 
 async function posterPNG(ev, link) {
   const P = art("poster");
-  try { await document.fonts.load(`32px ${P.font}`); await document.fonts.load(`900 32px ${P.body}`); } catch {}
+  try { await document.fonts.load(`32px ${P.font}`); await document.fonts.load(`900 32px ${P.body}`); if (P.script) await document.fonts.load(`32px ${P.script}`); } catch {}
   const W = 1080, H = 1600, c = document.createElement("canvas"); c.width = W; c.height = H;
   const x = c.getContext("2d");
+  if (P.draw) { // v1.0.19: a theme can lay out its own poster (wedding)
+    const qr = await drawQrCanvas(document.createElement("canvas"), link, 16);
+    await P.draw(x, { W, H, name: ev.name, code: ev.code, link, qr, scan: t("scan_me"), date: fmtDate(ev.event_date), wrap, roundRect });
+    c.toBlob((b) => saveBlob(b, `SnapQuest-${ev.code}.png`), "image/png");
+    return;
+  }
   x.fillStyle = P.bg; x.fillRect(0, 0, W, H); x.fillStyle = P.band; x.fillRect(0, H * 0.55, W, H * 0.45);
   // camera art
   const img = new Image(); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(art("cameraArt"));
@@ -833,7 +839,7 @@ async function viewCamera(code) {
           <button class="cbtn" id="flash" aria-label="${t("flash")}" hidden>${art("icon", "flash")}</button>
         </div>
         <button class="shutter" id="shoot" aria-label="Shutter"></button>
-        <div class="side r"><div class="zrock" id="zrock" hidden><button type="button" class="cbtn zside zt" id="zt" aria-label="${t("zoom")} T +">T</button><button class="cbtn zbtn" id="zoom" aria-label="${t("zoom")}" hidden><span>1x</span></button><button type="button" class="cbtn zside zw" id="zw" aria-label="${t("zoom")} W −">W</button></div><button class="cbtn" id="flip" aria-label="${t("flip")}" hidden>${art("icon", "flip")}</button></div>
+        <div class="side r"><div class="zrock" id="zrock" hidden><button class="cbtn zbtn" id="zoom" aria-label="${t("zoom")}" hidden><span>1x</span></button></div><button class="cbtn" id="flip" aria-label="${t("flip")}" hidden>${art("icon", "flip")}</button></div>
       </div>
     </div>`;
   const cam = new Camera($("#vid"));
@@ -870,10 +876,8 @@ async function viewCamera(code) {
   const updZoom = () => {
     const z = cam.zooms(); zb.hidden = zr.hidden = !z.length || mode !== "live";
     zb.querySelector("span").textContent = fmtZ(cam.zoom); zb.classList.toggle("on", cam.zoom !== 1); zb.dataset.z = cam.zoom;
-    // W/T rocker (digicam): the end it cannot go further on is dimmed; the LCD shows the zoom value + a W━T bar
-    const i = z.indexOf(cam.zoom); $("#zw").disabled = i <= 0; $("#zt").disabled = i < 0 || i >= z.length - 1;
-    osdSet("#osd-z", (cam.zoom === 0.5 ? "0.5" : cam.zoom.toFixed(1)) + "x");
-    const k = osd && osd.querySelector("#osd-zk"); if (k) k.style.left = (z.length > 1 ? Math.max(0, i) / (z.length - 1) * 100 : 0) + "%";
+    // v1.0.19: every theme has the one cycling lens button (.5x -> 1x -> 2x); the digicam LCD shows the same value
+    osdSet("#osd-z", fmtZ(cam.zoom));
   };
   const zoomTo = async (target) => {
     if (zbusy || busy || target === cam.zoom) return; zbusy = true; zb.classList.add("busy"); zr.classList.add("busy");
@@ -881,9 +885,6 @@ async function viewCamera(code) {
     finally { zbusy = false; zb.classList.remove("busy"); zr.classList.remove("busy"); updZoom(); $("#flash").hidden = !cam.hasTorch; }
   };
   zb.onclick = () => zoomTo(cam.nextZoom());
-  const zstep = (d) => { const z = cam.zooms(), i = z.indexOf(cam.zoom), j = Math.min(z.length - 1, Math.max(0, (i < 0 ? z.indexOf(1) : i) + d)); if (z[j] !== undefined) zoomTo(z[j]); };
-  $("#zt").onclick = () => zstep(1);
-  $("#zw").onclick = () => zstep(-1);
   const updQ = async (extra) => {
     const n = (await pending(code)).length; const q = $("#qstat"); if (!q) return;
     if (n) { q.hidden = false; q.textContent = navigator.onLine ? t("uploading", { n }) : t("offline_q", { n }); }

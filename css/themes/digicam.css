@@ -270,11 +270,7 @@
 :root[data-theme="digicam"] .osd-cnt { font-size: 20px; letter-spacing: .04em; }
 :root[data-theme="digicam"] .osd-cnt b { font-weight: 400; padding: 0 2px; }
 :root[data-theme="digicam"] #osd-f { text-transform: uppercase; }
-:root[data-theme="digicam"] .osd-zbar { align-self: flex-end; display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12px; line-height: 1.2; }
-:root[data-theme="digicam"] .osd-zbar i { font-style: normal; }
-:root[data-theme="digicam"] .osd-zbar span { position: relative; width: 60px; height: 5px; border: 1px solid #effcff; border-radius: 1px; box-shadow: 0 1px 2px rgba(0, 0, 0, .8); }
-:root[data-theme="digicam"] .osd-zbar em { position: absolute; top: -4px; left: 50%; width: 4px; height: 11px; margin-left: -2px; background: #7fe3ff; box-shadow: 0 0 4px rgba(127, 227, 255, .9); transition: left .2s; }
-:root[data-theme="digicam"] .cam:has(#zrock[hidden]) .osd-zbar, :root[data-theme="digicam"] .cam:has(#zrock[hidden]) #osd-z { visibility: hidden; }
+:root[data-theme="digicam"] .cam:has(#zrock[hidden]) #osd-z { visibility: hidden; }
 /* focus brackets in the centre; they lock green when the shutter is pressed */
 :root[data-theme="digicam"] .osd-af { position: absolute; left: 50%; top: 48%; width: min(38%, 200px); aspect-ratio: 4 / 3; transform: translate(-50%, -50%); transition: transform .15s; }
 :root[data-theme="digicam"] .osd-af i { position: absolute; width: 18px; height: 14px; border: 2px solid rgba(255, 255, 255, .92); filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .8)); transition: border-color .1s; }
@@ -331,21 +327,11 @@
 :root[data-theme="digicam"] .shutter:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 0 0 6px #dde1e6, 0 0 0 7px #7d858f, inset 0 3px 8px rgba(0, 0, 0, .3); }
 :root[data-theme="digicam"] .shutter:disabled { filter: grayscale(1); opacity: .55; }
 
-/* zoom rocker: T on top, W below (side by side in landscape) */
-:root[data-theme="digicam"] .zrock {
-  flex-direction: column; gap: 0; width: 50px; border-radius: 25px; overflow: hidden; border: 1px solid #0c0e11; background: var(--rubber);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, .25), 0 0 0 3px #c4cad1, 0 0 0 4px #8a929c;
-}
-:root[data-theme="digicam"] .zrock .zbtn { display: none; }
-:root[data-theme="digicam"] .zside {
-  display: grid; place-items: center; width: 48px; height: 46px; min-height: 44px; border: 0; border-radius: 0; background: none; box-shadow: none;
-  color: #e8edf2; font-family: var(--font-display); font-size: 18px; font-weight: 400; padding: 0; cursor: pointer;
-}
-:root[data-theme="digicam"] .zside.zt { border-bottom: 1px solid #0c0e11; box-shadow: 0 1px 0 rgba(255, 255, 255, .12); }
-:root[data-theme="digicam"] .zside:active:not(:disabled) { transform: none; background: rgba(255, 255, 255, .1); box-shadow: none; }
-:root[data-theme="digicam"] .zside:disabled { color: #8c939c; cursor: default; }
-:root[data-theme="digicam"] .zrock.busy .zside { opacity: .5; }
-:root[data-theme="digicam"] .zside:focus-visible { outline: 3px solid #7fe3ff; outline-offset: -3px; }
+/* zoom (v1.0.19): one round rubber button like the others, cycling .5x -> 1x -> 2x; the label is the current lens */
+:root[data-theme="digicam"] .zbtn span { font-family: var(--font-display); font-size: 15px; letter-spacing: 0; color: #e8edf2; }
+:root[data-theme="digicam"] .zbtn.on { color: #e8edf2; background: var(--rubber); box-shadow: inset 0 1px 1px rgba(255, 255, 255, .25), 0 0 0 3px #c4cad1, 0 0 0 4px #8a929c, 0 3px 6px 4px rgba(0, 0, 0, .12); }
+:root[data-theme="digicam"] .zbtn.on span { color: #7fe3ff; text-shadow: 0 0 6px rgba(127, 227, 255, .6); }
+:root[data-theme="digicam"] .zbtn.busy span { opacity: .45; }
 :root[data-theme="digicam"] .cam-deck .side { align-items: center; }
 
 @media (orientation: landscape) and (max-height: 560px) {
@@ -353,9 +339,6 @@
   :root[data-theme="digicam"] .cam-deck::before { width: 3px; height: auto; background: linear-gradient(90deg, #7a828d, #ffffff); }
   :root[data-theme="digicam"] .cbtn { width: 46px; height: 46px; }
   :root[data-theme="digicam"] .shutter { width: 72px; height: 72px; }
-  :root[data-theme="digicam"] .zrock { flex-direction: row; width: auto; }
-  :root[data-theme="digicam"] .zside { width: 46px; height: 46px; }
-  :root[data-theme="digicam"] .zside.zt { order: 2; border-bottom: 0; border-left: 1px solid #0c0e11; box-shadow: none; }
   :root[data-theme="digicam"] .vf-osd { padding: 6px 10px; gap: 0; }
   :root[data-theme="digicam"] .osd-top { font-size: 16px; }
   :root[data-theme="digicam"] .osd-sub { font-size: 13px; }
@@ -369,8 +352,6 @@
   :root[data-theme="digicam"] .cam-deck { padding-left: 12px; padding-right: 12px; gap: 8px; }
   :root[data-theme="digicam"] .cam-deck .side { gap: 8px; }
   :root[data-theme="digicam"] .cbtn { width: 46px; height: 46px; }
-  :root[data-theme="digicam"] .zrock { width: 46px; }
-  :root[data-theme="digicam"] .zside { width: 44px; height: 44px; }
   :root[data-theme="digicam"] .shutter { width: 74px; height: 74px; box-shadow: 0 0 0 5px #dde1e6, 0 0 0 6px #7d858f, 0 5px 10px 4px rgba(0, 0, 0, .16), inset 0 -4px 8px rgba(0, 0, 0, .18), inset 0 3px 6px rgba(255, 255, 255, .9); }
 }
 @media (min-width: 760px) and (min-height: 640px) {
