@@ -21,6 +21,7 @@ import functools, socketserver, threading
 SHOTS = os.path.join(ad.APP, "..", "screenshots", "shared-album"); os.makedirs(SHOTS, exist_ok=True)
 PORT = int(os.environ.get("SA_PORT", "8331")); BASE = f"http://localhost:{PORT}/"
 
+E1TH = os.environ.get("SA_E1_THEME", "pixel")  # v1.0.25: SA_E1_THEME=polaroid runs the roll/album UI in another theme
 def album(gt): return api("guest_album", {"gt": gt})
 def names_in(r): return sorted(g["name"] for g in r.get("photographers", []))
 def ids_in(r): return {p["id"] for g in r.get("photographers", []) for p in g["photos"]}
@@ -36,7 +37,7 @@ def main():
     ok("setup: throwaway host signed up", s == 200 and jwt, user)
     tomorrow = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 8 * 3600 + 86400))
     ev = {}
-    for k, th, rv, sa in (("E1", "pixel", "after", None), ("E2", "digicam", "after", True), ("E3", "wedding", "instant", False), ("E4", "pixel", "instant", True)):
+    for k, th, rv, sa in (("E1", E1TH, "after", None), ("E2", "digicam", "after", True), ("E3", "wedding", "instant", False), ("E4", "pixel", "instant", True)):
         body = {"name": f"Ujian Album {k}", "event_date": tomorrow, "end_time": "23:00", "cameras": 10, "shots": 6, "reveal": rv, "theme": th}
         if sa is not None: body["shared_album"] = sa
         s, r = api("create_event", body, jwt); assert s == 200, r; ev[k] = r["event"]
@@ -152,13 +153,13 @@ def main():
         ok("UI roll: switching to Host sahaja saves at once (DB) + message", sql(f"select share_mode from eventcam.guests where event_id = '{ids['E1']}' and name = 'Ana'")[0]["share_mode"] == "host")
         s, a6 = album(gt["Budi"]); ok("UI roll: Ana gone from others' album immediately", names_in(a6) == ["Citra"], names_in(a6))
         p.click("input[name=rsm][value=event] + span"); p.wait_for_function("/Dikongsi/.test(document.querySelector('#share-st').textContent)", timeout=20000)
-        p.locator(".share-set").scroll_into_view_if_needed(); p.screenshot(path=f"{SHOTS}/02-roll-sharing-pixel.png")
+        p.locator(".share-set").scroll_into_view_if_needed(); p.screenshot(path=f"{SHOTS}/02-roll-sharing-{E1TH}.png")
         p.click("[data-rtab=album]"); p.wait_for_selector(".album-sec img", timeout=20000); p.wait_for_timeout(800)
         secs = p.locator(".album-sec .guest-h b").all_inner_texts()
         ok("UI album: sections Ana (Anda) + Citra, Budi/Dina absent", sorted(secs) == ["Ana (Anda)", "Citra"], secs)
         ok("UI album: 'Simpan semua (5)' + per-photographer buttons", p.inner_text("#saveall-l") == "Simpan semua (5)" and p.locator("[data-sg]").count() == 2, p.inner_text("#saveall-l"))
         ok("UI album: thumbnails lazy-load", p.locator(".album-sec img[loading=lazy]").count() == 5)
-        p.screenshot(path=f"{SHOTS}/03-album-pixel.png", full_page=True)
+        p.screenshot(path=f"{SHOTS}/03-album-{E1TH}.png", full_page=True)
         p.click("#saveall"); p.wait_for_function("window.__shared.length === 1", timeout=60000); p.wait_for_timeout(300)
         sh = p.evaluate("window.__shared")[0]
         exp = sorted([f"SnapQuest-{code['E1']}-Ana-{i:02d}.jpg" for i in (1, 2, 3)] + [f"SnapQuest-{code['E1']}-Citra-{i:02d}.jpg" for i in (1, 2)])

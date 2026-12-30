@@ -6,8 +6,8 @@ import json, os, sys, time, urllib.request, urllib.error, urllib.parse
 from playwright.sync_api import sync_playwright, expect
 
 PHASE = sys.argv[1]
-TH = os.environ.get("E2E_THEME", "wedding")  # v1.0.19: theme the host picks for the test event (wedding | digicam)
-THN = {"wedding": "Wedding", "digicam": "Digicam"}[TH]
+TH = os.environ.get("E2E_THEME", "polaroid")  # theme the host picks for the test event (v1.0.25 polaroid | wedding v1.0.19 | digicam)
+THN = {"wedding": "Wedding", "digicam": "Digicam", "polaroid": "Polaroid"}[TH]
 BASE = sys.argv[2] if len(sys.argv) > 2 else "http://localhost:8080/"
 SHOTS = os.environ.get("SQ_SHOTS", "/workspace/projects/82f40e21-1daf-40b7-b2c3-afec0bd07420/screenshots")
 API = "https://luyyfrhhjiczvugkjblq.supabase.co/functions/v1/api"
@@ -181,10 +181,13 @@ with sync_playwright() as p:
         # end time: later today in MYT is unreliable near midnight -> use tomorrow 23:00
         tomorrow = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 8 * 3600 + 86400))
         pg.fill("#d", tomorrow); pg.fill("#et", "23:00")
-        # event theme (v1.0.13; v1.0.19 three cards): mini previews, Pixel by default; host picks TH (Wedding)
-        ok("new event form: theme picker has Pixel + Digicam + Wedding cards with previews, Pixel selected",
-           pg.locator("#tp-new .tp-card").count() == 3 and pg.locator("#tp-new .tp-prev svg").count() == 3
-           and [pg.get_attribute(f"#tp-new [data-tid={k}]", "aria-checked") for k in ("pixel", "digicam", "wedding")] == ["true", "false", "false"])
+        # event theme (v1.0.13; v1.0.19 three cards; v1.0.25 four): mini previews, Pixel by default; host picks TH (Polaroid)
+        ok("new event form: theme picker has Pixel + Digicam + Wedding + Polaroid cards with previews, Pixel selected",
+           pg.locator("#tp-new .tp-card").count() == 4 and pg.locator("#tp-new .tp-prev svg").count() == 4
+           and [pg.get_attribute(f"#tp-new [data-tid={k}]", "aria-checked") for k in ("pixel", "digicam", "wedding", "polaroid")] == ["true", "false", "false", "false"])
+        tpl = pg.evaluate("""() => { const r = [...document.querySelectorAll('#tp-new .tp-card')].map(e => e.getBoundingClientRect());
+          return { cols: new Set(r.map(x => Math.round(x.left))).size, rows: new Set(r.map(x => Math.round(x.top))).size, minh: Math.min(...r.map(x => x.height)), minw: Math.min(...r.map(x => x.width)) }; }""")
+        ok("theme picker is a tidy 2x2 grid on a phone, every card >= 44 px", tpl["cols"] == 2 and tpl["rows"] == 2 and tpl["minh"] >= 44 and tpl["minw"] >= 44, tpl)
         pg.click(f"#tp-new [data-tid={TH}]"); pg.wait_for_timeout(150)
         ok(f"host picks {THN} (host form page itself stays pixel)", pg.get_attribute(f"#tp-new [data-tid={TH}]", "aria-checked") == "true"
            and pg.get_attribute("#tp-new [data-tid=pixel]", "aria-checked") == "false" and theme(pg) == "pixel", theme(pg))
@@ -210,7 +213,7 @@ with sync_playwright() as p:
         pg.goto(BASE + f"#/ev/{code}?tab=settings"); pg.wait_for_selector("#tp-set"); pg.wait_for_timeout(300)
         ok("v1.0.14: Settings has no stamp-colour section (theme picker still there)", pg.is_visible("#tp-set") and pg.evaluate("!document.querySelector('#sp-new, #sp-set, #sp-save, .stamp-prev, .swatches, .warn-box') && !/Cop nama majlis|Warna kotak|Warna tulisan/.test(document.body.innerText)"))
         ok(f"settings: theme picker shows {THN}, Save disabled until changed; page in {TH}",
-           pg.locator("#tp-set .tp-card").count() == 3 and pg.get_attribute(f"#tp-set [data-tid={TH}]", "aria-checked") == "true" and pg.is_disabled("#tp-save") and theme(pg) == TH, theme(pg))
+           pg.locator("#tp-set .tp-card").count() == 4 and pg.get_attribute(f"#tp-set [data-tid={TH}]", "aria-checked") == "true" and pg.is_disabled("#tp-save") and theme(pg) == TH, theme(pg))
         pg.locator("#tp-set").scroll_into_view_if_needed(); shot(pg, "11c-host-settings-theme")
         pg.click("#tp-set [data-tid=pixel]"); pg.wait_for_timeout(150)
         ok("settings: picking another theme enables Save", not pg.is_disabled("#tp-save"))
@@ -225,6 +228,10 @@ with sync_playwright() as p:
             wl = pg.evaluate("""() => ({ css: !!document.querySelector('link[rel=stylesheet][href="css/themes/wedding.css"]'), vars: !!getComputedStyle(document.documentElement).getPropertyValue('--w-sprig'),
               h1: getComputedStyle(document.querySelector('.ev-name')).fontFamily, body: getComputedStyle(document.body).fontFamily })""")
             ok("wedding dashboard: wedding CSS + floral images loaded, event name in script, body in serif", wl["css"] and wl["vars"] and "SQScript" in wl["h1"] and "SQSerif" in wl["body"], wl)
+        if TH == "polaroid":
+            pl = pg.evaluate("""async () => { await document.fonts.ready; return { css: !!document.querySelector('link[rel=stylesheet][href="css/themes/polaroid.css"]'), body: getComputedStyle(document.body).fontFamily,
+              card: getComputedStyle(document.querySelector('.card')).backgroundImage, marker: document.fonts.check('700 20px SQMarker') }; }""")
+            ok("polaroid dashboard: polaroid CSS loaded, Nunito body, rainbow stripe on the cards, marker font available", pl["css"] and "SQBody" in pl["body"] and "linear-gradient" in pl["card"] and pl["marker"], pl)
         pg.goto(BASE + "#/events"); pg.wait_for_selector(".evitem", timeout=15000)
         ok("My events (host shell) stays pixel", theme(pg) == "pixel", theme(pg))
         pg.goto(BASE + f"#/ev/{code}?tab=gallery"); pg.wait_for_selector("#tabbody", timeout=15000); pg.wait_for_timeout(400)
@@ -237,7 +244,7 @@ with sync_playwright() as p:
         # Guest A (Android-like)
         c, pg, path = ctx(b, "guestA", fresh=True)
         pg.goto(BASE + "?e=" + code); pass_install(pg, "android"); pg.wait_for_selector("#f-join", timeout=15000)
-        ok(f"guest join page (QR link) shows the event's theme ({TH})", theme(pg) == TH and pg.evaluate("getComputedStyle(document.querySelector('.card > h1')).fontFamily").find({"digicam": "SQMono", "wedding": "SQScript"}[TH]) >= 0, theme(pg))
+        ok(f"guest join page (QR link) shows the event's theme ({TH})", theme(pg) == TH and pg.evaluate("getComputedStyle(document.querySelector('.card > h1')).fontFamily").find({"digicam": "SQMono", "wedding": "SQScript", "polaroid": "SQBody"}[TH]) >= 0, theme(pg))
         pg.wait_for_timeout(300); shot(pg, "05-guest-join")
         pg.fill("#gn", "Aina"); pg.click("#j-go"); pass_share(pg)
         pg.wait_for_selector("#vid", timeout=15000); pg.wait_for_function("document.querySelector('#vid').videoWidth > 0", timeout=15000)
@@ -250,6 +257,14 @@ with sync_playwright() as p:
         if TH == "digicam":
             ok("guest camera in digicam: LCD OSD shows shots left + filter, one zoom button (no W/T rocker)", theme(pg) == "digicam" and pg.is_visible(".vf-osd") and pg.inner_text("#osd-n").strip() == str(int(pg.inner_text("#cnt")))
                and pg.inner_text("#osd-f").strip().upper() in ("DAZZ", "VIVID", "B&W") and pg.locator("#zrock").count() == 1 and pg.locator("#zt, #zw").count() == 0, (theme(pg), pg.inner_text("#osd-n")))
+        elif TH == "polaroid":
+            cm = pg.evaluate("""() => { const vf = getComputedStyle(document.querySelector('.viewfinder')), sh = getComputedStyle(document.querySelector('#shoot')), dk = getComputedStyle(document.querySelector('.cam-deck'), '::before');
+              const r = (s) => { const e = document.querySelector(s); if (!e || e.hidden) return null; const b = e.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+              return { vfBorder: vf.borderTopColor, vfW: parseFloat(vf.borderTopWidth), shutter: sh.backgroundImage, shR: sh.borderRadius, stripe: dk.backgroundImage, roll: r('.cam-deck a.cbtn'), zoom: r('#zoom'), shoot: r('#shoot'),
+                       filters: document.querySelectorAll('.fbtn').length, osd: !!document.querySelector('.vf-osd'), rocker: document.querySelectorAll('#zt, #zw').length }; }""")
+            ok("guest camera in polaroid: black viewfinder window, red round shutter, rainbow stripe, 3 filters, round controls >= 44 px",
+               theme(pg) == "polaroid" and cm["vfBorder"] in ("rgb(29, 27, 26)",) and cm["vfW"] >= 8 and "radial-gradient" in cm["shutter"] and "214, 57, 45" in cm["shutter"] and cm["shR"] == "50%"
+               and cm["stripe"].count("rgb(") >= 5 and cm["filters"] == 3 and not cm["osd"] and cm["rocker"] == 0 and min(cm["roll"] + cm["shoot"]) >= 44 and (cm["zoom"] is None or min(cm["zoom"]) >= 44), cm)
         else:
             ok("guest camera in wedding: gold photo-mat overlay with 4 floral corners, pearl shutter, one zoom button", theme(pg) == "wedding" and pg.is_visible(".wd-vf") and pg.locator(".wd-vf .wd-c").count() == 4
                and pg.evaluate("getComputedStyle(document.querySelector('#shoot')).backgroundImage").startswith("radial") and pg.locator("#zt, #zw").count() == 0, theme(pg))
@@ -262,6 +277,11 @@ with sync_playwright() as p:
         st["rcA"] = pg.inner_text(".recov").strip()
         ok("roll shows 'developing' before end (after-event mode)", pg.locator(".thumb.dev").count() == 3 and pg.locator(".thumb img").count() == 0)
         ok(f"guest roll in the event's theme ({TH})", theme(pg) == TH, theme(pg))
+        if TH == "polaroid":
+            pr = pg.evaluate("""() => [...document.querySelectorAll('.thumb.dev')].map(e => { const s = getComputedStyle(e), r = e.getBoundingClientRect(), a = e.querySelector('svg').getBoundingClientRect();
+              return { bg: s.backgroundColor, tf: s.transform, ratio: +(e.offsetHeight / e.offsetWidth).toFixed(2), top: Math.round(a.top - r.top), bottom: Math.round(r.bottom - a.bottom), w: Math.round(r.width) }; })""")
+            ok("roll in polaroid: photos are instant prints (white, bottom-heavy frame, slight tilt, >= 44 px)", len(pr) == 3 and all(x["bg"] == "rgb(255, 255, 255)" and 1.15 <= x["ratio"] <= 1.3 and x["bottom"] > 2 * x["top"] and x["w"] >= 44 for x in pr)
+               and len({x["tf"] for x in pr}) >= 2, pr)
         shot(pg, "07-guest-roll-developing")
         pg.goto(BASE + f"#/recover/{code}"); pg.wait_for_selector("#f-rc")
         ok(f"recovery page for the event in its theme ({TH})", theme(pg) == TH, theme(pg)); shot(pg, "07b-guest-recover")
@@ -323,7 +343,7 @@ with sync_playwright() as p:
         s3, r3 = api("update_event", {"code": code, "theme": "pixel"})
         s4, r4 = api("host_event", {"code": code}, jwt)
         ok("only the host can change the theme (other host 404, guest / anon 401, theme unchanged)", s == 404 and s2 == 401 and s3 == 401 and r4["event"]["theme"] == TH, (s, s2, s3, r4["event"]["theme"]))
-        badt = [api("update_event", {"code": code, "theme": v}, jwt) for v in ("neon", "pixel;drop", "<script>", 123, "digicam2", "weddings", "wedding;drop", "wed ding")]
+        badt = [api("update_event", {"code": code, "theme": v}, jwt) for v in ("neon", "pixel;drop", "<script>", 123, "digicam2", "weddings", "wedding;drop", "wed ding", "polaroids", "polar oid", "polaroid;drop", "polaroid-600", "instax")]
         s5, r5 = api("create_event", {"name": "X", "event_date": "2030-01-01", "end_time": "23:00", "cameras": 1, "theme": "retro"}, jwt)
         s5b, r5b = api("create_event", {"name": "X", "event_date": "2030-01-01", "end_time": "23:00", "cameras": 1, "theme": "wedding-gold"}, jwt)
         s6, r6 = api("host_event", {"code": code}, jwt)

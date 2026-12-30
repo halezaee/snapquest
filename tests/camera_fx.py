@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.dirname(HERE)
 ENGINE = os.environ.get("ENGINE", "chromium"); PART = os.environ.get("FX_PART", "all")
-THEME = os.environ.get("FX_THEME", "pixel")  # v1.0.13: event theme of the mocked event (pixel | digicam | wedding v1.0.19)
+THEME = os.environ.get("FX_THEME", "pixel")  # v1.0.13: event theme of the mocked event (pixel | digicam | wedding v1.0.19 | polaroid v1.0.25)
 OUT = os.path.join(APP, "..", "screenshots", "v121-" + ENGINE + ("" if THEME == "pixel" else "-" + THEME)); os.makedirs(OUT, exist_ok=True)
 GLFPS = 20  # headless = software GL (SwiftShader / WebKit software compositing): the compositor, not our code, caps rAF here
 PORT = int(os.environ.get("FX_PORT", "8131")); BASE = f"http://localhost:{PORT}/"
@@ -338,6 +338,16 @@ LAYOUT_JS = r"""() => { const R = (e) => e.getBoundingClientRect(), vf = R(docum
     if (e.classList.contains('wd-c')) document.querySelectorAll('.fbtn').forEach((b) => [b.querySelector('.fdot'), b.querySelector('.flbl')].forEach((q) => { const d = R(q);
       if (d.left < r.right - 1 && r.left < d.right - 1 && d.top < r.bottom - 1 && r.top < d.bottom - 1) out.push('floral corner over filter button ' + e.className + ' ' + b.dataset.f); })); });
   if (document.documentElement.dataset.theme === 'wedding' && document.querySelectorAll('.wd-vf .wd-c').length !== 4) out.push('wedding: 4 floral corners expected');
+  // v1.0.25 polaroid: the viewfinder is a black window (thick border) set in the cream body; filters sit inside the window; red round shutter; rainbow stripe on the deck
+  if (document.documentElement.dataset.theme === 'polaroid') { const v = document.querySelector('.viewfinder'), vs = getComputedStyle(v), bw = parseFloat(vs.borderTopWidth);
+    if (!(bw >= 8) || vs.borderTopColor !== 'rgb(29, 27, 26)') out.push('polaroid: black window border expected ' + bw + ' ' + vs.borderTopColor);
+    const inner = { left: vf.left + bw, right: vf.right - bw, top: vf.top + bw, bottom: vf.bottom - bw };
+    document.querySelectorAll('.fbtn').forEach((b) => [b.querySelector('.fdot'), b.querySelector('.flbl')].forEach((q) => { const d = R(q);
+      if (d.left < inner.left - 0.5 || d.right > inner.right + 0.5 || d.top < inner.top - 0.5 || d.bottom > inner.bottom + 0.5) out.push('polaroid: filter outside the window ' + b.dataset.f); }));
+    const pvr = R(document.querySelector('#pv')); if (pvr.width && (pvr.left < inner.left - 0.5 || pvr.right > inner.right + 0.5)) out.push('polaroid: preview outside the window');
+    const sh = getComputedStyle(document.querySelector('#shoot')); if (sh.borderRadius !== '50%' || !/214, 57, 45/.test(sh.backgroundImage)) out.push('polaroid: red round shutter expected');
+    if ((getComputedStyle(document.querySelector('.cam-deck'), '::before').backgroundImage.match(/rgb\(/g) || []).length < 5) out.push('polaroid: rainbow stripe on the deck expected');
+    if (document.querySelector('.vf-osd')) out.push('polaroid: no OSD expected'); }
   const vis = (e) => { const r = R(e); return getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden' && r.width > 0 && r.height > 0; };
   const osd = [...document.querySelectorAll('.vf-osd .osd-top, .vf-osd .osd-sub, .vf-osd .osd-zbar, .vf-osd .osd-af')].filter(vis).map((e) => [e.className, R(e)]);
   osd.forEach(([n, r]) => { if (r.left < vf.left - 0.5 || r.right > vf.right + 0.5 || r.top < vf.top - 0.5 || r.bottom > vf.bottom + 0.5) out.push('osd outside screen ' + n);

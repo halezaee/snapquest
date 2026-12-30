@@ -296,15 +296,15 @@ async function viewEvents() {
 }
 
 // ---------- event theme picker (v1.0.13; host: new event form + Settings tab) ----------
-// Two cards with a mini preview drawn by each theme itself, whatever theme the page currently shows.
+// One card per theme (v1.0.25: four) with a mini preview drawn by each theme itself, whatever theme the page currently shows.
 function themePickerHTML(id, cur) {
   cur = THEME_IDS.includes(cur) ? cur : DEFAULT_THEME;
-  return `<div class="theme-pick" id="${id}" role="radiogroup" aria-labelledby="${id}-l">
+  return `<div class="tp-wrap"><div class="theme-pick" id="${id}" role="radiogroup" aria-labelledby="${id}-l">
     ${THEME_IDS.map((k) => `<button type="button" class="tp-card" role="radio" data-tid="${k}" aria-checked="${k === cur}" tabindex="${k === cur ? 0 : -1}">
       <span class="tp-prev" aria-hidden="true">${artOf(k, "themeThumb")}</span>
       <span class="tp-txt"><b>${t("theme_" + k)}</b></span>
       <span class="tp-ck" aria-hidden="true"></span></button>`).join("")}
-  </div>`;
+  </div></div>`;
 }
 function themePicker(root, cur, onChange) {
   cur = THEME_IDS.includes(cur) ? cur : DEFAULT_THEME;

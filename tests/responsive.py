@@ -26,8 +26,8 @@ os.makedirs(OUT, exist_ok=True)
 PORT = int(os.environ.get("RSP_PORT", "8093"))
 BASE = f"http://localhost:{PORT}/"
 API = "https://luyyfrhhjiczvugkjblq.supabase.co/functions/v1/api"
-THEME = os.environ.get("RSP_THEME", "pixel")  # v1.0.13: event theme of every mocked event (pixel | digicam | wedding v1.0.19)
-PICK = os.environ.get("RSP_PICK", "wedding" if THEME == "wedding" else "digicam")  # theme clicked in screen 28
+THEME = os.environ.get("RSP_THEME", "pixel")  # v1.0.13: event theme of every mocked event (pixel | digicam | wedding v1.0.19 | polaroid v1.0.25)
+PICK = os.environ.get("RSP_PICK", THEME if THEME in ("wedding", "polaroid") else "digicam")  # theme clicked in screen 28
 
 AND_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 IOS_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"

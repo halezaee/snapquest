@@ -11,9 +11,9 @@
 import * as pixel from "./themes/pixel.js";
 
 const THEMES = { pixel };
-const LOAD = { digicam: () => import("./themes/digicam.js"), wedding: () => import("./themes/wedding.js") };
+const LOAD = { digicam: () => import("./themes/digicam.js"), wedding: () => import("./themes/wedding.js"), polaroid: () => import("./themes/polaroid.js") };
 export const DEFAULT_THEME = "pixel";
-export const THEME_IDS = ["pixel", "digicam", "wedding"];
+export const THEME_IDS = ["pixel", "digicam", "wedding", "polaroid"]; // v1.0.25 + polaroid
 let current = DEFAULT_THEME;
 const pending = {};
 

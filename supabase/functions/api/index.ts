@@ -50,7 +50,7 @@ function stampColor(v: unknown) {
   return s;
 }
 // event theme (v1.0.13; "wedding" v1.0.19): chosen by the host per event; guests of that event see it
-const THEMES = ["pixel", "digicam", "wedding"], DEFAULT_THEME = "pixel";
+const THEMES = ["pixel", "digicam", "wedding", "polaroid"], DEFAULT_THEME = "pixel"; // "polaroid" v1.0.25
 function themeVal(v: unknown) {
   if (v === undefined || v === null || v === "") return undefined;
   const s = String(v).trim().toLowerCase();
