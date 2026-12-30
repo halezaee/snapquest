@@ -51,6 +51,8 @@ function shell({ hero = "big", body = "", back = null }) {
 }
 function render(html) {
   app.innerHTML = html;
+  const hero = $(".hero");
+  if (hero) hero.style.backgroundImage = `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(art("heroScene").replace("<svg ", '<svg width="720" height="450" '))}"), linear-gradient(var(--sky-top), var(--sky-bottom))`;
   $("#lang")?.addEventListener("click", () => { setLang(getLang() === "ms" ? "en" : "ms"); route(); });
   $("#install")?.addEventListener("click", async () => { deferredInstall?.prompt(); deferredInstall = null; });
   window.scrollTo(0, 0);

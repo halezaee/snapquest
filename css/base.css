@@ -225,3 +225,8 @@ label.lbl { display: block; font-weight: 900; margin: 14px 0 6px; font-size: 16p
 .deck-label span { font-family: var(--font-display); font-size: 9px; color: var(--ink); letter-spacing: .08em; }
 .deck-label b { font-family: var(--font-display); font-weight: 400; font-size: 8px; background: var(--ink); color: var(--cam-body); padding: 3px 5px; border-radius: 3px; }
 .cam-deck { padding-top: 32px; }
+/* wide screens: tile the scene at a sensible size instead of stretching it */
+@media (min-width: 721px) {
+  .hero { background-repeat: repeat-x; background-position: center bottom; background-size: 720px 450px; }
+  .hero .scene { display: none; }
+}
