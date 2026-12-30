@@ -205,9 +205,10 @@ async function viewEvents() {
       <div class="ev-ic">${art("cameraArt")}</div>
       <div class="grow" style="min-width:0">
         <div class="ev-t">${esc(e.name)}</div>
-        <div class="ev-s">${fmtDate(e.event_date)} · ${e.cameras_used}/${e.cameras} ${t("cams_used")} · ${e.photos} ${t("photos")}</div>
+        <div class="ev-s">${fmtDate(e.event_date)}</div>
+        <div class="ev-s">${e.cameras_used}/${e.cameras} ${t("cams_used")} · ${e.photos} ${t("photos")}</div>
+        <div class="ev-p">${pill(e)}</div>
       </div>
-      ${pill(e)}
     </a>`;
   const sect = (k) => (groups[k].length ? `<div class="sect-t">${t(k).toUpperCase()}</div><div class="evlist">${groups[k].map(item).join("")}</div>` : "");
   render(shell({ hero: "small", back: "#/", body: `
