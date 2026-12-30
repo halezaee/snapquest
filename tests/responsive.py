@@ -189,7 +189,7 @@ CHECK_JS = r"""
     }
   }
   // flex/grid siblings overlapping each other
-  document.querySelectorAll('.row, .btngrid, .guest-h, .mbar, .cam-top, .cam-deck, .tabs, .stats, .seg, .stepper, .topbar').forEach(c => {
+  document.querySelectorAll('.row, .btngrid, .guest-h, .mbar, .cam-top, .cam-deck, .tabs, .stats, .seg, .stepper, .topbar, .swatches, .sp-row, .stamp-prev').forEach(c => {
     if (!vis(c)) return;
     const k = [...c.children].filter(vis).map(e => [e, e.getBoundingClientRect()]);
     for (let i = 0; i < k.length; i++) for (let j = i + 1; j < k.length; j++) {

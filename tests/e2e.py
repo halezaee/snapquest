@@ -161,6 +161,14 @@ with sync_playwright() as p:
         # end time: later today in MYT is unreliable near midnight -> use tomorrow 23:00
         tomorrow = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 8 * 3600 + 86400))
         pg.fill("#d", tomorrow); pg.fill("#et", "23:00")
+        # event-name stamp colours (v1.0.11): defaults white box / black text, live preview, contrast warning, pick yellow box + blue text
+        ok("new event form: stamp colours default to white box + black text, 3 live previews",
+           pg.get_attribute("#sp-new .swatches[data-key=bg] .sw[data-c='#ffffff']", "aria-checked") == "true" and pg.get_attribute("#sp-new .swatches[data-key=fg] .sw[data-c='#111111']", "aria-checked") == "true"
+           and pg.locator("#sp-new .stamp-prev canvas").count() == 3 and pg.evaluate("[...document.querySelectorAll('#sp-new .stamp-prev canvas')].every(c => c.width > 60 && c.height > 10)") and pg.is_hidden("#sp-new-warn"))
+        pg.click("#sp-new .swatches[data-key=fg] .sw[data-c='#ffd93b']"); pg.wait_for_timeout(150)
+        ok("contrast warning when text and box colours are too similar (white + yellow)", pg.is_visible("#sp-new-warn"))
+        pg.click("#sp-new .swatches[data-key=bg] .sw[data-c='#ffd93b']"); pg.click("#sp-new .swatches[data-key=fg] .sw[data-c='#2f6fe0']"); pg.wait_for_timeout(150)
+        ok("warning gone for a readable pair (yellow box + blue text)", pg.is_hidden("#sp-new-warn"))
         shot(pg, "03-host-create")
         pg.click("#c-go"); pg.wait_for_selector("#qr", timeout=20000)
         pg.wait_for_timeout(500)
@@ -172,7 +180,20 @@ with sync_playwright() as p:
         # second event, instant reveal, via API with the same host account
         s, r = api("create_event", {"name": "Majlis Instant", "event_date": tomorrow, "end_time": "23:00", "cameras": 5, "shots": 2, "reveal": "instant"}, st["jwt"])
         ok("host creates a 2nd event (instant reveal)", s == 200, r.get("event", {}).get("code"))
+        ok("event created without colours gets the default stamp colours", r["event"].get("stamp_bg") == "#ffffff" and r["event"].get("stamp_fg") == "#111111", (r["event"].get("stamp_bg"), r["event"].get("stamp_fg")))
         st["code_instant"] = r["event"]["code"]
+        s, r = api("host_event", {"code": code}, st["jwt"])
+        ok("stamp colours chosen in the form are stored on the event", (r["event"].get("stamp_bg"), r["event"].get("stamp_fg")) == ("#ffd93b", "#2f6fe0"), (r["event"].get("stamp_bg"), r["event"].get("stamp_fg")))
+        # Settings tab: change to black box + custom mint text, save
+        pg.goto(BASE + f"#/ev/{code}?tab=settings"); pg.wait_for_selector("#sp-set")
+        ok("settings: stamp picker shows the event's colours, Save disabled until changed",
+           pg.get_attribute("#sp-set .swatches[data-key=bg] .sw[data-c='#ffd93b']", "aria-checked") == "true" and pg.get_attribute("#sp-set .swatches[data-key=fg] .sw[data-c='#2f6fe0']", "aria-checked") == "true" and pg.is_disabled("#sp-save"))
+        pg.click("#sp-set .swatches[data-key=bg] .sw[data-c='#111111']"); pg.fill("#sp-set .swatches[data-key=fg] input[type=color]", "#7cf2c0"); pg.wait_for_timeout(200)
+        ok("settings: custom colour picker selects the custom swatch", pg.evaluate("document.querySelector('#sp-set .swatches[data-key=fg] .sw-custom').classList.contains('on')") and not pg.is_disabled("#sp-save"))
+        shot(pg, "11b-host-settings-stamp")
+        pg.click("#sp-save"); pg.wait_for_function("document.querySelector('#sp-save') && document.querySelector('#sp-save').disabled", timeout=15000); pg.wait_for_timeout(300)
+        s, r = api("host_event", {"code": code}, st["jwt"])
+        ok("host saves stamp colours from Settings (stored, applies to new shots)", (r["event"].get("stamp_bg"), r["event"].get("stamp_fg")) == ("#111111", "#7cf2c0") and pg.get_attribute("#sp-set .swatches[data-key=bg] .sw[data-c='#111111']", "aria-checked") == "true", (r["event"].get("stamp_bg"), r["event"].get("stamp_fg")))
         c.storage_state(path=path); save()
 
     elif PHASE == "guests":
@@ -184,6 +205,8 @@ with sync_playwright() as p:
         pg.fill("#gn", "Aina"); pg.click("#j-go")
         pg.wait_for_selector("#vid", timeout=15000); pg.wait_for_function("document.querySelector('#vid').videoWidth > 0", timeout=15000)
         ok("guest A joins and live camera starts (getUserMedia)", True)
+        pg.wait_for_function("document.querySelector('#pv') && document.querySelector('#pv').dataset.stampColors", timeout=15000)
+        ok("guest camera receives the event's stamp colours (black box, mint text)", pg.evaluate("document.querySelector('#pv').dataset.stampColors") == "#111111|#7cf2c0", pg.evaluate("document.querySelector('#pv').dataset.stampColors"))
         pg.wait_for_timeout(600); shot(pg, "06-guest-camera")
         take_photos(pg, 3)
         ok("guest A uploads 3 shots", wait_uploaded(pg, code))
@@ -241,6 +264,15 @@ with sync_playwright() as p:
         ok("another host's My events does not list it", s == 200 and all(e["code"] != code for e in r["events"]))
         s, r = api("update_event", {"code": code, "close": True}, jwt2)
         ok("another host cannot close the event", s == 404)
+        s, r = api("update_event", {"code": code, "stamp_bg": "#ff0000", "stamp_fg": "#00ff00"}, jwt2)
+        s2, r2 = api("update_event", {"code": code, "stamp_bg": "#ff0000"}, gtA)
+        s3, r3 = api("update_event", {"code": code, "stamp_bg": "#ff0000"})
+        s4, r4 = api("host_event", {"code": code}, jwt)
+        ok("only the host can change stamp colours (other host 404, guest token / anon 401, colours unchanged)", s == 404 and s2 == 401 and s3 == 401 and (r4["event"]["stamp_bg"], r4["event"]["stamp_fg"]) == ("#111111", "#7cf2c0"), (s, s2, s3, r4["event"]["stamp_bg"]))
+        bad = [api("update_event", {"code": code, "stamp_bg": v}, jwt)[0] for v in ("red", "#12345", "#1234567", "url(x)", "#GGGGGG")]
+        s5, r5 = api("create_event", {"name": "X", "event_date": "2030-01-01", "end_time": "23:00", "cameras": 1, "stamp_fg": "<script>"}, jwt)
+        s6, r6 = api("host_event", {"code": code}, jwt)
+        ok("invalid stamp colours rejected (400 bad_color, create + update), nothing changed", all(x == 400 for x in bad) and s5 == 400 and r5.get("error") == "bad_color" and r6["event"]["stamp_bg"] == "#111111", (bad, s5, r5))
         # storage is private: no public URL, REST can't read the private schema
         s, r = api("host_event", {"code": code}, jwt)
         path0 = r["guests"][0]["photos"][0]["url"].split("/object/sign/photos/")[1].split("?")[0]

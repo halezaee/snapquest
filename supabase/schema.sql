@@ -17,9 +17,13 @@ create table if not exists eventcam.events (
   shots       int  not null check (shots between 1 and 100),
   reveal      text not null default 'after' check (reveal in ('after','instant')),
   theme       text not null default 'pixel',
+  stamp_bg    text check (stamp_bg ~ '^#[0-9a-f]{6}$'),   -- event-name stamp box colour (v1.0.11; null = #ffffff)
+  stamp_fg    text check (stamp_fg ~ '^#[0-9a-f]{6}$'),   -- event-name stamp text colour (v1.0.11; null = #111111)
   closed_at   timestamptz,
   created_at  timestamptz not null default now()
 );
+alter table eventcam.events add column if not exists stamp_bg text check (stamp_bg ~ '^#[0-9a-f]{6}$');
+alter table eventcam.events add column if not exists stamp_fg text check (stamp_fg ~ '^#[0-9a-f]{6}$');
 create index if not exists events_owner_idx on eventcam.events(owner_id, ends_at desc);
 
 create table if not exists eventcam.guests (

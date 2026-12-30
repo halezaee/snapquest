@@ -38,6 +38,14 @@ async function sha(s: string) {
 }
 const clean = (s: unknown, max: number) =>
   String(s ?? "").replace(/[\u0000-\u001f\u007f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, max);
+// event-name stamp colours (v1.0.11): "#rrggbb" only, stored lower-case; null in the DB = the defaults below
+const STAMP_BG = "#ffffff", STAMP_FG = "#111111";
+function stampColor(v: unknown) {
+  if (v === undefined || v === null || v === "") return undefined;
+  const s = String(v).trim().toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(s)) fail(400, "bad_color");
+  return s;
+}
 const normCode = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 async function rateLimit(key: string, max: number, windowSec: number) {
@@ -61,7 +69,7 @@ function publicEvent(e: any, used: number) {
     code: e.code, name: e.name,
     event_date: e.event_date instanceof Date ? e.event_date.toISOString().slice(0, 10) : String(e.event_date).slice(0, 10), ends_at: e.ends_at, closed_at: e.closed_at,
     cameras: e.cameras, cameras_used: used, cameras_left: Math.max(0, e.cameras - used),
-    shots: e.shots, reveal: e.reveal, theme: e.theme, ended: s.ended, reveal_at: s.revealAt, developed: s.developed,
+    shots: e.shots, reveal: e.reveal, theme: e.theme, stamp_bg: e.stamp_bg ?? STAMP_BG, stamp_fg: e.stamp_fg ?? STAMP_FG, ended: s.ended, reveal_at: s.revealAt, developed: s.developed,
   };
 }
 
@@ -97,7 +105,7 @@ async function guestFromToken(gt: unknown) {
   const t = String(gt ?? "");
   if (t.length < 20 || t.length > 100) fail(401, "guest_session_invalid");
   const [g] = await sql`
-    select g.*, e.code, e.name as event_name, e.event_date, e.ends_at, e.closed_at, e.cameras, e.shots, e.reveal, e.theme, e.id as eid
+    select g.*, e.code, e.name as event_name, e.event_date, e.ends_at, e.closed_at, e.cameras, e.shots, e.reveal, e.theme, e.stamp_bg, e.stamp_fg, e.id as eid
     from eventcam.guest_sessions s join eventcam.guests g on g.id = s.guest_id join eventcam.events e on e.id = g.event_id
     where s.token_hash = ${await sha(t)}`;
   if (!g) fail(401, "guest_session_invalid");
@@ -112,7 +120,7 @@ async function newGuestSession(guestId: string) {
 
 async function guestView(g: any) {
   const e = { code: g.code, name: g.event_name, event_date: g.event_date, ends_at: g.ends_at, closed_at: g.closed_at,
-    cameras: g.cameras, shots: g.shots, reveal: g.reveal, theme: g.theme };
+    cameras: g.cameras, shots: g.shots, reveal: g.reveal, theme: g.theme, stamp_bg: g.stamp_bg, stamp_fg: g.stamp_fg };
   const [{ used }] = await sql`select count(*)::int used from eventcam.guests where event_id = ${g.eid}`;
   const ev = publicEvent(e, used);
   const photos = await sql`select id, seq, status, path, thumb_path, taken_at, filter from eventcam.photos where guest_id = ${g.id} order by seq`;
@@ -253,10 +261,11 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     if (!(shots >= 1 && shots <= 100)) fail(400, "bad_shots");
     const reveal = b.reveal === "instant" ? "instant" : "after";
     const theme = /^[a-z0-9-]{1,20}$/.test(String(b.theme ?? "")) ? String(b.theme) : "pixel";
+    const stampBg = stampColor(b.stamp_bg) ?? null, stampFg = stampColor(b.stamp_fg) ?? null;
     for (let i = 0; i < 6; i++) {
       const code = randCode(6);
-      const [e] = await sql`insert into eventcam.events(code, owner_id, name, event_date, ends_at, cameras, shots, reveal, theme)
-        values (${code}, ${u.id}, ${name}, ${date}, ${endsAt.toISOString()}, ${cameras}, ${shots}, ${reveal}, ${theme})
+      const [e] = await sql`insert into eventcam.events(code, owner_id, name, event_date, ends_at, cameras, shots, reveal, theme, stamp_bg, stamp_fg)
+        values (${code}, ${u.id}, ${name}, ${date}, ${endsAt.toISOString()}, ${cameras}, ${shots}, ${reveal}, ${theme}, ${stampBg}, ${stampFg})
         on conflict (code) do nothing returning *`;
       if (e) return { event: publicEvent(e, 0) };
     }
@@ -286,6 +295,8 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
   async update_event(b, req) {
     const u = await hostUser(req);
     const e = await ownedEvent(u.id, b.code);
+    // stamp colours: validated before anything changes; apply to new shots only (guests read them when the camera opens)
+    const sBg = stampColor(b.stamp_bg), sFg = stampColor(b.stamp_fg);
     if (b.close) {
       await sql`update eventcam.events set closed_at = now() where id = ${e.id} and closed_at is null`;
     }
@@ -300,6 +311,8 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
       if (!(m >= 1 && m <= 60 * 24 * 7)) fail(400, "bad_date");
       await sql`update eventcam.events set ends_at = greatest(ends_at, now()) + make_interval(mins => ${m}), closed_at = null where id = ${e.id}`;
     }
+    if (sBg) await sql`update eventcam.events set stamp_bg = ${sBg} where id = ${e.id}`;
+    if (sFg) await sql`update eventcam.events set stamp_fg = ${sFg} where id = ${e.id}`;
     if (b.name) {
       const n = clean(b.name, 80);
       if (n) await sql`update eventcam.events set name = ${n} where id = ${e.id}`;

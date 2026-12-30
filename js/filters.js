@@ -8,7 +8,8 @@
 //  - ca: radial RGB fringing (R sampled slightly outside, B slightly inside the pixel), before the matrix.
 //  - grain: overlay-blended noise (strongest in midtones, like film).
 //  - vignette + light leak: canvas layers composited with multiply / screen (canvas blend modes, not CSS mix-blend-mode).
-//  - stamp: the event name, orange, along the photo's left edge reading bottom-to-top (dots | lcd | hand lettering).
+//  - stamp: the event name in a solid rounded box (host's colours, default white box / black text) along the photo's left
+//    edge reading bottom-to-top (dots | lcd | hand lettering); drawn after the look, so grade / grain never touch it.
 // v1.0.10: DAZZ and VIVID fitted by least squares to Dazz Cam reference shots (DAZZ = "Dazz" look; VIVID = "Kodak Grain"
 // fit with saturation x1.6 before the curve). Fits: work/dazzfit/ (fitted_params.json).
 export const FILTERS = [
@@ -178,7 +179,7 @@ export function bake(canvas, filterId, leak, stamp) {
 }
 
 // ---- stamp: the event name, like a film camera's date imprint ----
-// Orange, slight glow, rotated 90 degrees reading bottom-to-top along the left edge of the photo as saved, near the
+// (v1.0.11: inside a solid box in the event's colours, no glow; v1.0.10 was orange + glow.) Rotated 90 degrees reading bottom-to-top along the left edge of the photo as saved, near the
 // bottom-left corner. DAZZ = LED dot-matrix (the name rasterised small with Nunito 900, each pixel drawn as a dot),
 // VIVID = 14-segment LCD (DSEG14 Classic, OFL), B&W = marker hand lettering (Permanent Marker, Apache 2.0).
 // Long names shrink (down to 70%) then get cut with "..". Emoji / pictographs / control chars are stripped.
@@ -207,7 +208,23 @@ export function stampText(name, style = "lcd") {
   return s;
 }
 const lcdGlyphs = (t) => t.replace(/ /g, "!"); // DSEG's full-width blank is "!" (its space is narrow)
-const ORANGE = "#ffa53c", CORE = "rgba(255,214,150,0.55)", GLOW = "rgba(255,84,16,0.9)";
+// v1.0.11: the stamp sits in a solid rounded box; the host picks the box / text colours per event (events.stamp_bg / stamp_fg)
+export const STAMP_BG = "#ffffff", STAMP_FG = "#111111";
+const HEX = /^#[0-9a-f]{6}$/i;
+export const hexOK = (c) => HEX.test(String(c || ""));
+// stamp = the event name (string) or { name, bg, fg }; colours fall back to white box / near-black text
+export function stampSpec(stamp) {
+  if (!stamp) return null;
+  const o = typeof stamp === "object" ? stamp : { name: stamp };
+  return { name: String(o.name || ""), bg: hexOK(o.bg) ? o.bg.toLowerCase() : STAMP_BG, fg: hexOK(o.fg) ? o.fg.toLowerCase() : STAMP_FG };
+}
+// WCAG relative luminance contrast ratio (1..21); the host UI warns below 3
+export function contrast(a, b) {
+  const lum = (h) => { const v = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  if (!hexOK(a) || !hexOK(b)) return 21;
+  const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
 const ascent = {};
 function capRatio(ctx, font, ch) { // glyph height / font size, measured once per font
   const k = font + ch; if (ascent[k] && fontsOK) return ascent[k];
@@ -219,21 +236,24 @@ const STYLES = {
     font: "SQLcd, 'Courier New', monospace",
     size(ctx, cap) { return cap / capRatio(ctx, this.font, "8"); },
     measure(ctx, t, cap) { ctx.font = `${this.size(ctx, cap)}px ${this.font}`; return ctx.measureText(lcdGlyphs(t)).width; },
-    draw(ctx, t, cap) {
+    ext(ctx, t, cap) { return [cap * 1.04, cap * 0.04]; },                                   // caps / digits only, no descenders
+    draw(ctx, t, cap, fg) {
       ctx.font = `${this.size(ctx, cap)}px ${this.font}`; ctx.textBaseline = "alphabetic"; t = lcdGlyphs(t);
-      ctx.lineJoin = "round"; ctx.lineWidth = cap * 0.07; ctx.strokeStyle = ORANGE;          // segments a bit bolder
-      ctx.shadowColor = GLOW; ctx.shadowBlur = cap * 0.55; ctx.fillStyle = ORANGE; ctx.fillText(t, 0, 0); ctx.strokeText(t, 0, 0);
-      ctx.shadowBlur = 0; ctx.globalAlpha = 0.6; ctx.fillStyle = CORE; ctx.fillText(t, 0, 0); ctx.globalAlpha = 1;
+      ctx.lineJoin = "round"; ctx.lineWidth = cap * 0.07; ctx.strokeStyle = fg; ctx.fillStyle = fg; // segments a bit bolder
+      ctx.fillText(t, 0, 0); ctx.strokeText(t, 0, 0);
     },
   },
   hand: {
     font: "SQHand, 'Marker Felt', 'Comic Sans MS', cursive",
     size(ctx, cap) { return (cap * 1.25) / capRatio(ctx, this.font, "H"); },
     measure(ctx, t, cap) { ctx.font = `${this.size(ctx, cap)}px ${this.font}`; return ctx.measureText(t).width; },
-    draw(ctx, t, cap) {
-      ctx.font = `${this.size(ctx, cap)}px ${this.font}`; ctx.textBaseline = "alphabetic";
-      ctx.shadowColor = GLOW; ctx.shadowBlur = cap * 0.35; ctx.fillStyle = ORANGE; ctx.fillText(t, 0, 0);
-      ctx.shadowBlur = 0; ctx.globalAlpha = 0.35; ctx.fillStyle = CORE; ctx.fillText(t, 0, 0); ctx.globalAlpha = 1;
+    ext(ctx, t, cap) { // fixed ascender / descender of the font (same box height for every name)
+      ctx.font = `${this.size(ctx, cap)}px ${this.font}`; const m = ctx.measureText("Hgjy");
+      const a = m.actualBoundingBoxAscent, d = m.actualBoundingBoxDescent;
+      return [a > cap * 0.8 && a < cap * 2.2 ? a : cap * 1.3, d >= 0 && d < cap * 1.2 ? d : cap * 0.35];
+    },
+    draw(ctx, t, cap, fg) {
+      ctx.font = `${this.size(ctx, cap)}px ${this.font}`; ctx.textBaseline = "alphabetic"; ctx.fillStyle = fg; ctx.fillText(t, 0, 0);
     },
   },
   dots: {
@@ -250,23 +270,28 @@ const STYLES = {
       return (this.cache = { key, on, cols: c.width });
     },
     measure(ctx, t, cap) { return this.grid(t).cols * (cap / this.rows); },
-    draw(ctx, t, cap) {
+    ext(ctx, t, cap) { // rows of lit dots above / below the baseline (at least the cap height; accents / Q tails make it taller)
+      const { on } = this.grid(t), p = cap / this.rows; let lo = 0, hi = -1;
+      for (let i = 1; i < on.length; i += 2) { if (on[i] < lo) lo = on[i]; if (on[i] > hi) hi = on[i]; }
+      return [Math.max(cap, -lo * p), Math.max(0, (hi + 1) * p)];
+    },
+    draw(ctx, t, cap, fg) {
       const { on } = this.grid(t), p = cap / this.rows, r = p * 0.43;
       ctx.beginPath(); for (let i = 0; i < on.length; i += 2) { const x = (on[i] + 0.5) * p, y = (on[i + 1] + 0.5) * p; ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2); }
-      ctx.shadowColor = GLOW; ctx.shadowBlur = cap * 0.5; ctx.fillStyle = "#ff9a2a"; ctx.fill(); ctx.fill(); // LEDs: saturated, twice for a denser glow
+      ctx.fillStyle = fg; ctx.fill();
     },
   },
 };
-// geometry relative to the photo, so any resolution gives the same picture; returns the box it drew (debug/tests).
+// geometry relative to the photo, so any resolution gives the same picture; returns what it drew (debug/tests).
 // ref = { S, L }: the photo's short / long edge in this canvas's pixels, when the canvas is only a window of the photo
 // (the live viewfinder shows a crop: its stamp keeps the photo's size but sits at the left edge of what is visible)
-export function drawStamp(ctx, w, h, filterId, name, ref) {
-  const f = getFilter(filterId), st = STYLES[f.stamp]; if (!st) return null;
-  let t = stampText(name, f.stamp); if (!t) return null;
-  const S = ref ? ref.S : Math.min(w, h), L = ref ? ref.L : Math.max(w, h);
-  const cap0 = S * 0.032, left = S * 0.045, bottom = S * 0.11;
-  const maxLen = Math.max(cap0 * 4, Math.min(L * 0.45, h - bottom - S * 0.06));
-  ctx.save();
+// v1.0.11 layout: a solid rounded box (event colour) whose outer edge is `margin` from the left edge and `bottom` from the
+// bottom edge; the name inside reads bottom-to-top, glyph tops facing left; padding scales with the glyph height.
+function roundedRect(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2); ctx.beginPath(); ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function fitText(ctx, st, t, cap0, maxLen) {
   let cap = cap0, len = st.measure(ctx, t, cap);
   if (len > maxLen) { cap = Math.max(cap0 * 0.7, cap0 * maxLen / len); len = st.measure(ctx, t, cap); }
   if (len > maxLen) {
@@ -274,16 +299,53 @@ export function drawStamp(ctx, w, h, filterId, name, ref) {
     while (cs.length > 1 && st.measure(ctx, cs.join("").trimEnd() + dots, cap) > maxLen) cs.pop();
     t = cs.join("").trimEnd() + dots; len = st.measure(ctx, t, cap);
   }
-  ctx.globalCompositeOperation = "source-over";
-  ctx.translate(left + cap, h - bottom); ctx.rotate(-Math.PI / 2);   // local +x = up the left edge, glyph tops face left
-  st.draw(ctx, t, cap);
+  return { t, cap, len };
+}
+// box + text in the stamp's local frame: +x along the name, baseline at y = 0, glyph tops toward -y. Returns the box (local).
+function drawBoxed(ctx, st, t, cap, len, c) {
+  const [up, down] = st.ext(ctx, t, cap), padT = cap * 0.42, padL = cap * 0.6;
+  const bx = -padL, by = -up - padT, bw = len + 2 * padL, bh = up + down + 2 * padT;
+  ctx.fillStyle = c.bg; roundedRect(ctx, bx, by, bw, bh, cap * 0.32); ctx.fill();
+  st.draw(ctx, t, cap, c.fg);
+  return { bx, by, bw, bh, up, down, padT, padL };
+}
+export function drawStamp(ctx, w, h, filterId, stamp, ref) {
+  const f = getFilter(filterId), st = STYLES[f.stamp]; if (!st) return null;
+  const sp = stampSpec(stamp); if (!sp) return null;
+  let t = stampText(sp.name, f.stamp); if (!t) return null;
+  const S = ref ? ref.S : Math.min(w, h), L = ref ? ref.L : Math.max(w, h);
+  const cap0 = S * 0.032, margin = S * 0.025, bottom = S * 0.07;
+  const maxBox = Math.max(cap0 * 5, Math.min(L * 0.45, h - bottom - S * 0.05));
+  ctx.save();
+  const fit = fitText(ctx, st, t, cap0, maxBox - 2 * cap0 * 0.6); // padding uses the unshrunk cap: a safe upper bound
+  t = fit.t; const { cap, len } = fit;
+  const [up] = st.ext(ctx, t, cap), padT = cap * 0.42, padL = cap * 0.6;
+  ctx.globalCompositeOperation = "source-over"; ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+  // local origin = text baseline start: up the left edge, so screen x of the glyph tops = margin + padT
+  ctx.translate(margin + padT + up, h - bottom - padL); ctx.rotate(-Math.PI / 2);   // local +x = up the left edge, glyph tops face left
+  const b = drawBoxed(ctx, st, t, cap, len, sp);
   ctx.restore();
-  return { text: t, cap, len, x: left, y: h - bottom - len, w: cap, h: len };
+  const box = { x: margin, y: h - bottom - b.bw, w: b.bh, h: b.bw };
+  return { text: t, cap, len, x: margin + padT, y: h - bottom - padL - len, w: b.up + b.down, h: len, box, bg: sp.bg, fg: sp.fg };
+}
+// horizontal chip of the stamp (host settings mini-preview): draws into canvas, sized to fit, glyph height cap (CSS px x dpr)
+export function stampChip(canvas, filterId, stamp, cap, dpr = 1) {
+  const f = getFilter(filterId), st = STYLES[f.stamp], sp = stampSpec(stamp); if (!st || !sp) return null;
+  const ctx = canvas.getContext("2d"); cap *= dpr;
+  // same cut as a portrait photo (box <= 45% of the long edge = 18.75 glyph heights), so long names preview as they print
+  const fit = fitText(ctx, st, stampText(sp.name, f.stamp) || "SNAPQUEST", cap, cap * (0.45 * 4 / 3 / 0.032 - 1.2));
+  const t = fit.t, len = fit.len; cap = fit.cap;
+  const [up, down] = st.ext(ctx, t, cap), padT = cap * 0.42, padL = cap * 0.6;
+  canvas.width = Math.ceil(len + 2 * padL) + 2; canvas.height = Math.ceil(up + down + 2 * padT) + 2;
+  canvas.style.width = canvas.width / dpr + "px"; canvas.style.height = canvas.height / dpr + "px";
+  ctx.save(); ctx.translate(1 + padL, 1 + padT + up); drawBoxed(ctx, st, t, cap, len, sp); ctx.restore();
+  return canvas;
 }
 // the stamp alone on a transparent w x h canvas (the viewfinder), for a photo whose short / long edges are S / L in
 // viewfinder pixels: the live preview composites it over the frame (WebGL texture / 2D drawImage)
-export function stampLayer(filterId, name, w, h, S, L) {
-  if (!getFilter(filterId).stamp || !stampText(name)) return null;
+export function stampLayer(filterId, stamp, w, h, S, L) {
+  const sp = stampSpec(stamp);
+  if (!getFilter(filterId).stamp || !sp || !stampText(sp.name)) return null;
   const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
-  return drawStamp(c.getContext("2d"), c.width, c.height, filterId, name, { S: S || Math.min(c.width, c.height), L: L || Math.max(c.width, c.height) }) ? c : null;
+  return drawStamp(c.getContext("2d"), c.width, c.height, filterId, sp, { S: S || Math.min(c.width, c.height), L: L || Math.max(c.width, c.height) }) ? c : null;
 }
