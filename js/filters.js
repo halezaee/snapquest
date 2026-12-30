@@ -26,7 +26,7 @@ export const FILTERS = [
   { id: "vivid", label: "VIVID",   // v2 (v1.0.21): fitted to Hale's reference look by statistics (work/vividfit/)
     matrix: [[1.4724,-0.4291,-0.0433,0],[-0.1276,1.1709,-0.0433,0],[-0.1276,-0.4291,1.5567,0]],   // saturation x1.6 (Rec.709 luma kept)
     curves: [[0.0,11.2,24.4,38.3,54.2,69.4,84.7,98.9,112.1,125.3,138.5,151.3,162.9,175.3,186.8,197.9,209.7,224.2],[4.5,20.8,34.0,48.2,64.4,79.5,94.5,108.6,122.8,137.1,151.4,165.7,179.1,193.5,206.8,220.2,234.5,250.7],[6.0,19.9,31.8,44.5,59.0,72.9,86.9,99.9,113.5,127.0,140.6,154.6,167.9,182.2,195.8,211.0,227.4,245.0]],
-    soft: { mix: 0.15, thr: 190, glow: 0.3, tint: [1, 0.95, 0.8] }, grain: 0.06, clump: false, vignette: 0.1, leak: 0 },
+    soft: { mix: 0.15, thr: 190, glow: 0.3, tint: [1, 0.95, 0.8] }, grain: 0.1, clump: false, vignette: 0.1, leak: 0 },
   { id: "bw", label: "B&W",
     css: [["grayscale", 1], ["contrast", 1.45], ["brightness", 0.96]],
     mult: null, screen: null, grain: 0.027, clump: false, vignette: 0.18, leak: 0 },
