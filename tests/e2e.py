@@ -82,7 +82,10 @@ def host_jwt(page):
 def take_photos(page, n):
     for i in range(n):
         page.wait_for_selector("#shoot:not([disabled])", timeout=15000)
+        before = page.inner_text("#cnt")
         page.click("#shoot")
+        # wait until the shot is really taken (counter drops), not a fixed delay: capture time varies with CPU load
+        page.wait_for_function("(b) => document.querySelector('#cnt').textContent !== b", arg=before, timeout=20000)
         page.wait_for_timeout(900)
 
 def wait_uploaded(page, code, timeout=40):

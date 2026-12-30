@@ -1,5 +1,6 @@
-// Film looks. One definition and ONE pixel pipeline (shadePixels + fxLayers) drive both the live preview
-// (js/preview.js draws the video into a canvas each frame) and the baked photo:
+// Film looks. One definition drives both the live preview and the baked photo. The photo is baked here on the CPU
+// (shadePixels + fxLayers); the live preview (js/preview.js) runs the same maths in a WebGL shader fed by glParams()
+// and the same fxLayers canvases (2D fallback: shadePixels per frame, as before):
 //  - colour: a chain of CSS filter functions, applied as their Filter Effects matrices per pixel
 //    (never CSS filter on <video> or ctx.filter: iOS Safari breaks / lacks them).
 //  - tone: per-channel "multiply" (warm highlights) then "screen" (lifted, tinted blacks), as a LUT.
@@ -92,6 +93,13 @@ export function drawVignette(ctx, w, h, k) {
 const prepCache = {};
 function prep(f) {
   return prepCache[f.id] || (prepCache[f.id] = { M: matrixFor(f).map((v, i) => (i % 4 === 3 ? v * 255 : v)), L: toneLut(f), amp: f.grain * 4 });
+}
+// the same look as GPU parameters for the WebGL viewfinder (js/preview.js): 3x4 colour matrix (offsets in 0..1 units),
+// the tone LUT as a 256x1 RGBA texture (R/G/B = per-channel table, exactly the table shadePixels uses), grain amplitude.
+export function glParams(filterId) {
+  const f = getFilter(filterId), L = toneLut(f), lut = new Uint8Array(1024);
+  for (let i = 0; i < 256; i++) { lut[i * 4] = L[0][i]; lut[i * 4 + 1] = L[1][i]; lut[i * 4 + 2] = L[2][i]; lut[i * 4 + 3] = 255; }
+  return { M: matrixFor(f), lut, amp: f.grain * 4, clump: !!f.clump };
 }
 // colour matrix -> tone LUT -> overlay grain, in place on RGBA pixels. rnd() returns -0.5..0.5.
 export function shadePixels(d, w, h, filterId, rnd) {

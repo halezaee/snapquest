@@ -630,7 +630,7 @@ async function viewCamera(code) {
   const setCount = () => { $("#cnt").textContent = String(Math.max(0, left)).padStart(2, "0"); shoot.disabled = left <= 0 || st.event.ended; };
   const showMsg = (html) => { vmsg.hidden = false; vmsg.innerHTML = html; $("#fbar").hidden = true; };
 
-  // ---- film filters: live canvas preview (same pixel pipeline as the baked photo) + icon buttons ----
+  // ---- film filters: live WebGL preview (same look as the baked photo; 2D canvas / raw video fallbacks) + icon buttons ----
   let filterId = localStorage.getItem("sq-cam-filter"); if (!FILTERS.some((f) => f.id === filterId)) filterId = DEFAULT_FILTER;
   let leak = newLeak();
   const preview = new Preview($("#vid"), $("#pv"), $(".viewfinder"), () => ({ filterId, leak, zoom: cam.digital || 1, mirror: cam.facing === "user" }));
@@ -703,7 +703,8 @@ async function viewCamera(code) {
     busy = true; shoot.disabled = true;
     try {
       if (flashOn && cam.hasTorch) { await cam.setTorch(true); await new Promise((r) => setTimeout(r, 350)); }
-      const blobs = await cam.capture(filterId, leak);
+      preview.stop(); // free the main thread + GPU for the bake (the viewfinder holds the last frame, like a shutter)
+      let blobs; try { blobs = await cam.capture(filterId, leak); } finally { preview.start(); }
       if (flashOn) cam.setTorch(false);
       nextLeak();
       click(); const fx = $("#fx"); fx.classList.remove("go"); void fx.offsetWidth; fx.classList.add("go");
@@ -722,7 +723,7 @@ async function viewCamera(code) {
   const vis = () => { if (document.visibilityState === "visible" && mode === "live" && !cam.stream?.active) startLive(cam.facing); };
   document.addEventListener("visibilitychange", vis);
   const tick = setInterval(doFlush, 15000);
-  cleanup = () => { alive = false; cam.stop(); window.removeEventListener("online", online); document.removeEventListener("visibilitychange", vis); clearInterval(tick); preview.stop(); };
+  cleanup = () => { alive = false; cam.stop(); window.removeEventListener("online", online); document.removeEventListener("visibilitychange", vis); clearInterval(tick); preview.destroy(); };
   setFilter(filterId);
   startLive("environment");
   doFlush(); updQ();

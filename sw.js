@@ -1,5 +1,5 @@
 // SnapQuest service worker: cache the app shell; never cache API / storage traffic.
-const V = "sq-v1.0.7";
+const V = "sq-v1.0.8";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "css/base.css", "css/themes/pixel.css",
   "js/app.js", "js/api.js", "js/camera.js", "js/config.js", "js/filters.js", "js/preview.js", "js/i18n.js", "js/queue.js", "js/theme.js", "js/themes/pixel.js",
   "vendor/supabase.js", "vendor/qrcode.js", "fonts/pixel.woff2", "fonts/nunito-700.woff2", "fonts/nunito-800.woff2", "fonts/nunito-900.woff2",

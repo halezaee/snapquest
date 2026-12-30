@@ -1,7 +1,7 @@
-"""SnapQuest camera test (v1.0.6): canvas live preview + film filters (preview vs baked JPEG), lens zoom, no page zoom.
+"""SnapQuest camera test (v1.0.8): WebGL live preview (2D canvas + raw fallbacks) + film filters (preview vs baked JPEG), lens zoom, no page zoom.
 Headless Chromium (default) or WebKit (ENGINE=webkit, closest to iOS Safari) with a fake camera, mocked API + storage.
 
-  python3 camera_fx.py            -> screenshots in ../../screenshots/v106-<engine>/, report.json there
+  python3 camera_fx.py            -> screenshots in ../../screenshots/v108-<engine>/, report.json there
 
 Lens scenarios are simulated by an init script that fakes enumerateDevices/getUserMedia with
 canvas streams (labels like a real iPhone / Android, optional track zoom capability).
@@ -13,7 +13,8 @@ from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.dirname(HERE)
 ENGINE = os.environ.get("ENGINE", "chromium"); PART = os.environ.get("FX_PART", "all")
-OUT = os.path.join(APP, "..", "screenshots", "v106-" + ENGINE); os.makedirs(OUT, exist_ok=True)
+OUT = os.path.join(APP, "..", "screenshots", "v108-" + ENGINE); os.makedirs(OUT, exist_ok=True)
+GLFPS = 20  # headless = software GL (SwiftShader / WebKit software compositing): the compositor, not our code, caps rAF here
 PORT = int(os.environ.get("FX_PORT", "8131")); BASE = f"http://localhost:{PORT}/"
 SB = "https://luyyfrhhjiczvugkjblq.supabase.co"; API = SB + "/functions/v1/api"
 AND_UA = "Mozilla/5.0 (Linux; Android 14; CPH2581) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
@@ -195,9 +196,34 @@ PV_CORR_JS = r"""([z, mirror]) => { const v = document.querySelector('#vid'), pv
   const ref = g((x) => { if (mirror) { x.translate(W, 0); x.scale(-1, 1); } x.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H); });
   const got = g((x) => x.drawImage(pv, 0, 0, W, H));
   let ab = 0, aa = 0, bb = 0; for (let i = 0; i < ref.length; i++) { ab += ref[i] * got[i]; aa += ref[i] ** 2; bb += got[i] ** 2; } return ab / Math.sqrt(aa * bb || 1); }"""
+# WebGL preview vs the CPU pipeline (filters.js shadePixels with grain off + fxLayers, same leak, same crop/mirror) on the
+# current frame: per-channel 8x8 block means (grain is zero-mean), bottom 15% skipped (moving stripes in the fake scene)
+EXACT_JS = r"""async (mirror) => { const F = await import('./js/filters.js'); const v = document.querySelector('#vid'), pv = document.querySelector('#pv');
+  const W = pv.width, H = pv.height, f = pv.dataset.f, zoom = +pv.dataset.zoom || 1, parts = (pv.dataset.layers || '').split('|');
+  const leak = parts.length > 2 && parts.slice(2).join('|') ? JSON.parse(parts.slice(2).join('|')) : null;
+  const r = document.createElement('canvas'); r.width = W; r.height = H; const g = r.getContext('2d', { willReadFrequently: true });
+  const b2 = document.createElement('canvas'); b2.width = W; b2.height = H; const g2 = b2.getContext('2d', { willReadFrequently: true });
+  g2.drawImage(pv, 0, 0); const b = g2.getImageData(0, 0, W, H).data;
+  const vw = v.videoWidth, vh = v.videoHeight, s = Math.max(W / vw, H / vh) * zoom, sw = Math.min(vw, W / s), sh = Math.min(vh, H / s);
+  g.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? W : 0, 0); g.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H); g.setTransform(1, 0, 0, 1, 0, 0);
+  const im = g.getImageData(0, 0, W, H); F.shadePixels(im.data, W, H, f, () => 0); g.putImageData(im, 0, 0); F.drawLayers(g, F.fxLayers(f, leak, W, H), W, H);
+  const a = g.getImageData(0, 0, W, H).data, B = 8, d = []; let sum = 0;
+  for (let by = 0; by + B <= H * 0.85; by += B) for (let bx = 0; bx + B <= W; bx += B) for (let ch = 0; ch < 3; ch++) {
+    let sa = 0, sb = 0; for (let y = by; y < by + B; y++) for (let x = bx; x < bx + B; x++) { const i = (y * W + x) * 4 + ch; sa += a[i]; sb += b[i]; }
+    const e = Math.abs(sa - sb) / (B * B); d.push(e); sum += e; }
+  d.sort((x, y) => x - y); const q = (p) => Math.round(d[Math.floor(p * (d.length - 1))] * 100) / 100;
+  return { median: q(0.5), p95: q(0.95), max: q(1), mean: Math.round(sum / d.length * 100) / 100, size: [W, H], f, zoom, leak: !!leak }; }"""
+FPS_JS = """(ms) => new Promise((res) => { const pv = () => document.querySelector('#pv'); const f0 = (pv()._pv || {}).frames || 0; let raf = 0;
+  const t0 = performance.now(); const tick = () => { raf++; if (performance.now() - t0 < ms) requestAnimationFrame(tick);
+    else { const s = (performance.now() - t0) / 1000; res({ fps: Math.round(((pv()._pv || {}).frames - f0) / s * 10) / 10, raf: Math.round(raf / s * 10) / 10,
+      cost: (pv()._pv || {}).cost, mode: pv().dataset.mode, size: [pv().width, pv().height], uploads: (pv()._pv || {}).uploads }); } };
+  requestAnimationFrame(tick); })"""
+NO_GL_JS = """(() => { const o = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (t, ...a) { if (/webgl/i.test(t)) return null; return o.call(this, t, ...a); }; })();"""
 def pv_info(page):
     return page.evaluate("""() => { const vf = document.querySelector('.viewfinder'), pv = document.querySelector('#pv');
-      return { on: vf.classList.contains('pv-on'), raw: vf.classList.contains('raw'), f: pv.dataset.f, zoom: pv.dataset.zoom, frames: +(pv.dataset.frames || 0), w: pv.width, h: pv.height,
+      return { on: vf.classList.contains('pv-on'), raw: vf.classList.contains('raw'), f: pv.dataset.f, zoom: pv.dataset.zoom, frames: (pv._pv && pv._pv.frames) || 0, w: pv.width, h: pv.height, mode: pv.dataset.mode,
+               cost: pv._pv && pv._pv.cost, why: pv._pv && pv._pv.why, box: [vf.clientWidth, vf.clientHeight], dpr: devicePixelRatio,
                visible: getComputedStyle(pv).visibility === 'visible' && getComputedStyle(pv).display !== 'none',
                vidHidden: getComputedStyle(document.querySelector('#vid')).display === 'none', vidPaused: document.querySelector('#vid').paused }; }""")
 def not_grey(img):
@@ -233,8 +259,9 @@ def main():
             br = pw.webkit.launch(env={**os.environ, "no_proxy": "localhost,127.0.0.1", "NO_PROXY": "localhost,127.0.0.1"})
         else:
             br = pw.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
-        def ctx(prof, scale=1.0):
+        def ctx(prof, scale=1.0, preserve=True):
             c = br.new_context(**prof, service_workers="block"); c.add_init_script(LENS_JS)
+            if preserve: c.add_init_script("window.__SQ_PV_PRESERVE = true;")  # lets PV_CORR_JS drawImage the WebGL canvas
             if ENGINE == "webkit": c.add_init_script(PUTS_JS)
             c.route("**/*", handler(scale))
             p = c.new_page(); errs = []; p.on("pageerror", lambda e: errs.append(str(e))); return c, p, errs
@@ -249,16 +276,23 @@ def main():
             info = pv_info(p)
             ok("live preview runs on the canvas (pv-on, not raw, video playing + not display:none)", info["on"] and not info["raw"] and info["visible"] and not info["vidHidden"] and not info["vidPaused"], info)
             ok("no CSS filter / blend layers over the video", p.evaluate("() => getComputedStyle(document.querySelector('#vid')).filter === 'none' && !document.querySelector('[class^=fx-], .fx')"))
+            ok("preview renders with WebGL", info["mode"] == "gl", info)
+            want = [round(info["box"][0] * min(info["dpr"], 2)), round(info["box"][1] * min(info["dpr"], 2))]
+            ok("WebGL canvas = viewfinder size x min(dpr, 2)", abs(info["w"] - want[0]) <= 1 and abs(info["h"] - want[1]) <= 1, (info["w"], info["h"], want))
             f0 = pv_info(p)["frames"]; p.wait_for_timeout(2000); fps = (pv_info(p)["frames"] - f0) / 2
-            REPORT["preview_fps"] = fps; MINFPS = 20 if ENGINE == "chromium" else 12  # headless WebKit composites in software (no GPU): ~17 fps ceiling here
-            ok(f"preview frame rate >= {MINFPS} fps (sandbox CPU)", fps >= MINFPS, f"{fps:.1f} fps, canvas {info['w']}x{info['h']}")
-            ok("preview canvas <= 720 px long edge", max(info["w"], info["h"]) <= 720, (info["w"], info["h"]))
+            REPORT["preview_fps_preserve_ctx"] = fps
+            PRES = 8 if ENGINE == "chromium" else 3  # headless WebKit copies a preserved buffer in software: slow here, test-only hook
+            ok(f"preview keeps running (>= {PRES} fps with the test-only preserveDrawingBuffer; real fps measured in 5e)", fps >= PRES, f"{fps:.1f} fps")
             for fid in ["dazz", "vivid", "bw"]:
                 p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(400)
                 sd, dev = not_grey(vf_shot(p, os.path.join(OUT, f"pv-{fid}-1x.png")))
                 ok(f"preview {fid} 1x: live image, not flat grey", sd > 25 and pv_info(p)["f"] == fid, dict(std=round(sd, 1), dev128=round(dev, 1)))
                 cr = p.evaluate(PV_CORR_JS, [1, False])
                 ok(f"preview {fid} 1x: matches the camera frame", cr > 0.8, round(cr, 3))
+            for fid in ["dazz", "vivid", "bw"]:
+                p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(400)
+                ex = p.evaluate(EXACT_JS, False); REPORT.setdefault("gl_vs_cpu", {})[fid + "-1x"] = ex
+                ok(f"WebGL {fid} 1x = CPU pipeline on the same frame (8x8 block means, grain off in reference)", ex["median"] < 2.5 and ex["p95"] < 8, ex)
             ok("viewport blocks page zoom", "user-scalable=no" in p.get_attribute("meta[name=viewport]", "content") and "maximum-scale=1" in p.get_attribute("meta[name=viewport]", "content"))
             base_bake = stats(baseline(p)); base_prev = stats(preview_plain(p))
             REPORT["baseline"] = dict(bake=base_bake, preview=base_prev)
@@ -336,6 +370,10 @@ def main():
             ok("2x digital: preview canvas shows the 2x centre crop", pv_info(p)["zoom"] == "2" and c2 > 0.8 and c2 > c1 + 0.05, (round(c2, 3), round(c1, 3)))
             for fid in ["dazz", "vivid", "bw"]:
                 p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(350)
+                ex = p.evaluate(EXACT_JS, False); REPORT.setdefault("gl_vs_cpu", {})[fid + "-2x"] = ex
+                ok(f"WebGL {fid} 2x = CPU pipeline (crop)", ex["zoom"] == 2 and ex["median"] < 2.5 and ex["p95"] < 8, ex)
+            for fid in ["dazz", "vivid", "bw"]:
+                p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(350)
                 sd, _ = not_grey(vf_shot(p, os.path.join(OUT, f"pv-{fid}-2x.png")))
                 ok(f"preview {fid} 2x: live image, not flat grey", sd > 25, round(sd, 1))
             p.click(".fbtn[data-f=dazz]")
@@ -365,6 +403,8 @@ def main():
             ok("front camera: zoom button hidden", not p.is_visible("#zoom"))
             p.wait_for_timeout(400); cm, cn = p.evaluate(PV_CORR_JS, [1, True]), p.evaluate(PV_CORR_JS, [1, False])
             ok("front camera: preview canvas mirrored (selfie view)", cm > 0.8 and cm > cn + 0.05, (round(cm, 3), round(cn, 3)))
+            ex = p.evaluate(EXACT_JS, True); REPORT.setdefault("gl_vs_cpu", {})["front-mirror"] = ex
+            ok("WebGL front camera = CPU pipeline mirrored", ex["median"] < 2.5 and ex["p95"] < 8, ex)
             p.screenshot(path=os.path.join(OUT, "iphone-front-camera.png"))
             p.click("#flip"); p.wait_for_timeout(1200)
             ok("back again: zoom restored (.5x)", p.is_visible("#zoom") and z() == ".5x", z())
@@ -391,17 +431,64 @@ def main():
             p.screenshot(path=os.path.join(OUT, "android-probe-0.5x.png"))
             ok("no page errors (probe)", not errs, errs[:3]); c.close()
 
-            # ===== 5b. fallback: canvas path throws -> raw unfiltered video, never grey =====
-            c, p, errs = ctx(mob(390, 844, IOS_UA, 3))
+            # ===== 5b. fallback 1: no WebGL -> 2D canvas path (CPU, auto downscale), still filtered =====
+            c, p, errs = ctx(mob(390, 844, IOS_UA, 3)); c.add_init_script(NO_GL_JS)
+            open_cam(p, "single"); info = pv_info(p)
+            ok("no WebGL: 2D canvas fallback runs (pv-on, not raw)", info["mode"] == "2d" and info["on"] and not info["raw"] and info["visible"], info)
+            ok("no WebGL: 2D canvas <= 720 px long edge", max(info["w"], info["h"]) <= 720, (info["w"], info["h"]))
+            for fid in ["dazz", "vivid", "bw"]:
+                p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(400)
+                sd, _ = not_grey(vf_shot(p, os.path.join(OUT, f"fallback2d-{fid}.png"))); cr = p.evaluate(PV_CORR_JS, [1, False])
+                ok(f"no WebGL: 2D preview {fid} live + matches camera", sd > 25 and cr > 0.8 and pv_info(p)["f"] == fid, (round(sd, 1), round(cr, 3)))
+            p.click("#zoom"); p.wait_for_timeout(500); c2 = p.evaluate(PV_CORR_JS, [2, False])
+            ok("no WebGL: 2D preview 2x crop", c2 > 0.8 and pv_info(p)["zoom"] == "2", round(c2, 3))
+            full, _ = shoot(p); ok("no WebGL: shutter works", full is not None)
+            ok("no page errors (no WebGL)", not errs, errs[:3]); c.close()
+
+            # ===== 5c. fallback 2: no WebGL and the 2D path throws -> raw unfiltered video, never grey =====
+            c, p, errs = ctx(mob(390, 844, IOS_UA, 3)); c.add_init_script(NO_GL_JS)
             c.add_init_script("""(() => { const o = CanvasRenderingContext2D.prototype.getImageData;
               CanvasRenderingContext2D.prototype.getImageData = function (...a) { if (this.canvas && this.canvas.id === 'pv') throw new DOMException('test', 'SecurityError'); return o.apply(this, a); }; })();""")
             prep(p, "single"); p.goto("about:blank"); p.goto(BASE + "#/e/CAM001/cam"); p.wait_for_selector("#shoot")
             p.wait_for_function("() => document.querySelector('#vid').videoWidth > 0", timeout=15000); p.wait_for_timeout(1500)
             info = pv_info(p); sd, _ = not_grey(vf_shot(p, os.path.join(OUT, "fallback-raw.png")))
-            ok("fallback: canvas failure shows the raw video (not grey)", info["raw"] and not info["visible"] and sd > 25, dict(info=info, std=round(sd, 1)))
+            ok("fallback: no WebGL + 2D failure shows the raw video (not grey)", info["raw"] and not info["visible"] and sd > 25, dict(info=info, std=round(sd, 1)))
             full, thumb = shoot(p)
-            ok("fallback: shutter still works", full is not None)
-            ok("no page errors (fallback)", not errs, errs[:3]); c.close()
+            ok("fallback raw: shutter still works", full is not None)
+            ok("no page errors (raw fallback)", not errs, errs[:3]); c.close()
+
+            # ===== 5d. WebGL context lost: restored -> GL again; not restored -> 2D after 2.5 s; black GL output -> 2D =====
+            c, p, errs = ctx(mob(390, 844, IOS_UA, 3))
+            open_cam(p, "single")
+            p.evaluate("() => { window.__lc = document.querySelector('#pv').getContext('webgl').getExtension('WEBGL_lose_context'); window.__lc.loseContext(); }")
+            p.wait_for_timeout(500); p.evaluate("() => window.__lc.restoreContext()"); p.wait_for_timeout(1200)
+            f0 = pv_info(p)["frames"]; p.wait_for_timeout(600); info = pv_info(p)
+            ok("context lost + restored: back on WebGL, frames flowing", info["mode"] == "gl" and info["frames"] > f0 and p.evaluate("() => document.querySelector('#pv')._pv.restored") == 1, info)
+            cr = p.evaluate(PV_CORR_JS, [1, False]); ok("after restore: preview matches camera", cr > 0.8, round(cr, 3))
+            p.evaluate("() => document.querySelector('#pv').getContext('webgl').getExtension('WEBGL_lose_context').loseContext()")
+            p.wait_for_timeout(3300); f0 = pv_info(p)["frames"]; p.wait_for_timeout(600); info = pv_info(p)
+            sd, _ = not_grey(vf_shot(p, os.path.join(OUT, "contextlost-2d.png")))
+            ok("context lost, not restored: switches to the 2D canvas, live image", info["mode"] == "2d" and info["frames"] > f0 and not info["raw"] and sd > 25, dict(info=info, std=round(sd, 1)))
+            full, _ = shoot(p); ok("after context loss: shutter works", full is not None)
+            ok("no page errors (context loss)", not errs, errs[:3]); c.close()
+            c, p, errs = ctx(mob(390, 844, IOS_UA, 3))
+            c.add_init_script("""(() => { for (const K of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (K) K.prototype.drawArrays = function () {}; })();""")
+            open_cam(p, "single"); p.wait_for_timeout(800); info = pv_info(p)
+            ok("WebGL draws black (broken GPU video path): sanity check falls back to 2D", info["mode"] == "2d" and "black" in (info["why"] or "") and not info["raw"], info)
+            ok("no page errors (black GL)", not errs, errs[:3]); c.close()
+
+            # ===== 5e. frame rate (no test hooks: normal drawing buffer) =====
+            for label, prof in (("iphone-390x844@3", mob(390, 844, IOS_UA, 3)), ("android-360x780@2", mob(360, 780, AND_UA, 2))):
+                for mode in ("gl", "2d"):
+                    c, p, errs = ctx(prof, preserve=False)
+                    if mode == "2d": c.add_init_script(NO_GL_JS)
+                    open_cam(p, "single"); p.wait_for_timeout(500)
+                    r = p.evaluate(FPS_JS, 3000); REPORT.setdefault("fps", {})[f"{label}-{mode}"] = r
+                    print(f"  FPS {label} {mode}: {r}", flush=True)
+                    if mode == "gl":
+                        ok(f"fps {label} WebGL >= {GLFPS} (headless, software GL)", r["mode"] == "gl" and r["fps"] >= GLFPS, r)
+                        ok(f"fps {label} WebGL: tracks the display refresh (>= 85% of rAF rate)", r["fps"] >= 0.85 * r["raf"], r)
+                    c.close()
 
         if PART != "core":
             # ===== 6. layout: 360px @150% text, 320px, landscape, iPhone =====
