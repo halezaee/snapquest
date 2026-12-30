@@ -10,17 +10,23 @@
 //  - vignette + light leak: canvas layers composited with multiply / screen (canvas blend modes, not CSS mix-blend-mode).
 //  - stamp (v1.0.14): "EVENT NAME - DD.MM.YYYY" in an orange 7-segment LCD font (DSEG14) with a soft glow, no box, the same on
 //    every filter, along the photo's left edge reading bottom-to-top; drawn after the look, so grade / grain never touch it.
-// v1.0.10: DAZZ and VIVID fitted by least squares to Dazz Cam reference shots (DAZZ = "Dazz" look; VIVID = "Kodak Grain"
-// fit with saturation x1.6 before the curve). Fits: work/dazzfit/ (fitted_params.json).
+//  - soft (VIVID v2): a blurred copy of the frame (box-downsampled to SOFT_EDGE px on the long edge, 9-tap gaussian, bilinear
+//    back up) mixed in before the matrix ("mix": diffusion, softer local contrast) and its highlights screened on after the
+//    curve ("glow" above luma "thr", coloured by the blurred frame x "tint": halation around lights). The shader builds the
+//    same small image in two tiny framebuffers (js/preview.js).
+// v1.0.10: DAZZ fitted by least squares to Dazz Cam reference shots (work/dazzfit/). VIVID v2 (v1.0.21): no before/after pairs,
+// so it is fitted by statistics to Hale's 4 reference photos (neutral-surface tint per luma band, black/white points, chroma
+// percentiles; work/vividfit/): teal-cool blacks (~4-6), green-cream compressed highlights (white ~ 215/244/235), sat x1.6,
+// soft diffusion + highlight glow, fine (unclumped) grain, slight vignette. (v1.0.10-1.0.20 Vivid = Kodak Grain fit, faded 36..218.)
 export const FILTERS = [
   { id: "dazz", label: "DAZZ",
     matrix: [[0.9856,0.0533,-0.0288,-0.0048],[-0.0829,1.0513,0.0177,0.0076],[-0.0773,0.1125,0.9777,-0.0048]],
     curves: [[15.7,16.8,26.3,39.2,51.4,65.8,82.1,97.4,111.5,130.0,148.4,164.5,175.2,195.9,215.6,234.9,247.4,255.0],[15.8,15.8,23.0,35.0,47.5,63.4,80.5,98.3,114.9,135.3,157.7,171.5,191.1,210.6,227.0,242.3,252.3,255.0],[7.8,9.7,18.9,29.0,41.0,57.0,73.4,92.4,112.4,139.5,160.8,176.4,202.0,217.3,232.0,244.2,253.6,255.0]],
     grain: 0.045, clump: true, vignette: 0.15, leak: 0.2 },
-  { id: "vivid", label: "VIVID",
-    matrix: [[1.5011,-0.4768,-0.0447,0.0041],[-0.1585,1.161,0.0211,-0.0069],[-0.1657,-0.4344,1.5608,0.0095]],
-    curves: [[36.3,39.7,47.8,60.1,72.1,85.6,101.8,117.6,133.0,147.6,159.0,167.7,175.8,185.4,197.1,206.2,212.4,218.5],[33.9,40.4,48.2,59.4,73.8,89.5,105.1,119.6,133.0,145.2,154.6,162.0,170.2,179.5,188.9,198.2,207.9,217.9],[21.7,27.2,35.0,48.0,64.3,81.4,99.8,117.4,132.9,145.9,154.8,162.6,171.2,180.4,190.2,200.0,209.1,218.0]],
-    ca: 0.003, grain: 0.03, clump: true, vignette: 0.1, leak: 0 },
+  { id: "vivid", label: "VIVID",   // v2 (v1.0.21): fitted to Hale's reference look by statistics (work/vividfit/)
+    matrix: [[1.4724,-0.4291,-0.0433,0],[-0.1276,1.1709,-0.0433,0],[-0.1276,-0.4291,1.5567,0]],   // saturation x1.6 (Rec.709 luma kept)
+    curves: [[0.0,11.2,24.4,38.3,54.2,69.4,84.7,98.9,112.1,125.3,138.5,151.3,162.9,175.3,186.8,197.9,209.7,224.2],[4.5,20.8,34.0,48.2,64.4,79.5,94.5,108.6,122.8,137.1,151.4,165.7,179.1,193.5,206.8,220.2,234.5,250.7],[6.0,19.9,31.8,44.5,59.0,72.9,86.9,99.9,113.5,127.0,140.6,154.6,167.9,182.2,195.8,211.0,227.4,245.0]],
+    soft: { mix: 0.15, thr: 190, glow: 0.3, tint: [1, 0.95, 0.8] }, grain: 0.06, clump: false, vignette: 0.1, leak: 0 },
   { id: "bw", label: "B&W",
     css: [["grayscale", 1], ["contrast", 1.45], ["brightness", 0.96]],
     mult: null, screen: null, grain: 0.027, clump: false, vignette: 0.18, leak: 0 },
@@ -108,7 +114,7 @@ function prep(f) {
 export function glParams(filterId) {
   const f = getFilter(filterId), L = toneLut(f), lut = new Uint8Array(1024);
   for (let i = 0; i < 256; i++) { lut[i * 4] = L[0][i]; lut[i * 4 + 1] = L[1][i]; lut[i * 4 + 2] = L[2][i]; lut[i * 4 + 3] = 255; }
-  return { M: matrixFor(f), lut, amp: f.grain * 4, clump: !!f.clump, ca: f.ca || 0 };
+  return { M: matrixFor(f), lut, amp: f.grain * 4, clump: !!f.clump, ca: f.ca || 0, soft: f.soft || null };
 }
 // radial RGB fringing: R sampled at centre + (p - centre) * (1 + ca), B at (1 - ca), bilinear, G untouched
 // (the shader does the same on the viewfinder uv, which is centred on the same point of the frame)
@@ -129,19 +135,62 @@ function fringe(d, w, h, ca) {
     }
   }
 }
-// (fringe ->) colour matrix -> tone LUT -> overlay grain, in place on RGBA pixels. rnd() returns -0.5..0.5.
+// ---- soft (VIVID v2): the blurred small copy of the frame, shared maths with the shader ----
+export const SOFT_EDGE = 160, SOFT_W = [0.2504, 0.20598, 0.11464, 0.04318, 0.011]; // gaussian sigma 1.6 small px, taps 0..4 (sum 1)
+export const softSize = (w, h) => { const k = SOFT_EDGE / Math.max(w, h); return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))]; };
+// box-downsample RGBA d (w x h) to sw x sh, then separable 9-tap gaussian (edges clamped) -> Float32Array RGB
+export function softMap(d, w, h) {
+  const [sw, sh] = softSize(w, h), S = new Float32Array(sw * sh * 3), T = new Float32Array(sw * sh * 3);
+  for (let j = 0; j < sh; j++) {
+    const y0 = Math.floor(j * h / sh), y1 = Math.max(y0 + 1, Math.floor((j + 1) * h / sh));
+    for (let i = 0; i < sw; i++) {
+      const x0 = Math.floor(i * w / sw), x1 = Math.max(x0 + 1, Math.floor((i + 1) * w / sw)); let r = 0, g = 0, b = 0;
+      for (let y = y0; y < y1; y++) { let p = (y * w + x0) * 4; for (let x = x0; x < x1; x++, p += 4) { r += d[p]; g += d[p + 1]; b += d[p + 2]; } }
+      const n = (x1 - x0) * (y1 - y0), q = (j * sw + i) * 3; S[q] = r / n; S[q + 1] = g / n; S[q + 2] = b / n;
+    }
+  }
+  const pass = (src, dst, dx, dy) => {
+    for (let j = 0; j < sh; j++) for (let i = 0; i < sw; i++) for (let c = 0; c < 3; c++) {
+      let v = src[(j * sw + i) * 3 + c] * SOFT_W[0];
+      for (let t = 1; t < 5; t++) {
+        const ia = Math.min(sw - 1, i + t * dx), ja = Math.min(sh - 1, j + t * dy), ib = Math.max(0, i - t * dx), jb = Math.max(0, j - t * dy);
+        v += (src[(ja * sw + ia) * 3 + c] + src[(jb * sw + ib) * 3 + c]) * SOFT_W[t];
+      }
+      dst[(j * sw + i) * 3 + c] = v;
+    }
+  };
+  pass(S, T, 1, 0); pass(T, S, 0, 1);
+  return { m: S, sw, sh };
+}
+// (fringe ->) [soft mix ->] colour matrix -> tone LUT -> [glow ->] overlay grain, in place on RGBA pixels. rnd() returns -0.5..0.5.
 export function shadePixels(d, w, h, filterId, rnd) {
   const f = getFilter(filterId), { M, L: [Lr, Lg, Lb], amp } = prep(f); // overlay: delta = 2*min(b,1-b)*(noise-0.5)
   if (f.ca) fringe(d, w, h, f.ca);
   const cw = (w + 1) >> 1, row = new Float32Array(cw), clump = f.clump;
+  // soft: bilinear lookup of the small blurred copy at pixel centres (texel centres at (i + 0.5) / sw, like GL LINEAR + CLAMP)
+  const so = f.soft, sm = so ? softMap(d, w, h) : null, sb = new Float32Array(3);
+  let XI = null, XF = null, sw = 0, sh = 0;
+  if (so) {
+    sw = sm.sw; sh = sm.sh; XI = new Int32Array(w * 2); XF = new Float32Array(w);
+    for (let x = 0; x < w; x++) { let u = (x + 0.5) * sw / w - 0.5; u = u < 0 ? 0 : u > sw - 1 ? sw - 1 : u; const i0 = u | 0; XI[x * 2] = i0; XI[x * 2 + 1] = Math.min(sw - 1, i0 + 1); XF[x] = u - i0; }
+  }
+  const sMix = so ? so.mix : 0, sThr = so ? so.thr : 0, sGl = so ? so.glow / (255 - so.thr) / 255 : 0, tR = so ? so.tint[0] : 0, tG = so ? so.tint[1] : 0, tB = so ? so.tint[2] : 0;
   const m0 = M[0], m1 = M[1], m2 = M[2], m3 = M[3], m4 = M[4], m5 = M[5], m6 = M[6], m7 = M[7], m8 = M[8], m9 = M[9], m10 = M[10], m11 = M[11];
   for (let y = 0; y < h; y++) {
     if (clump && !(y & 1)) for (let i = 0; i < cw; i++) row[i] = rnd();
-    let p = y * w * 4;
+    let p = y * w * 4, r0 = 0, r1 = 0, fy = 0;
+    if (so) { let v = (y + 0.5) * sh / h - 0.5; v = v < 0 ? 0 : v > sh - 1 ? sh - 1 : v; const j0 = v | 0; r0 = j0 * sw; r1 = Math.min(sh - 1, j0 + 1) * sw; fy = v - j0; }
     for (let x = 0; x < w; x++, p += 4) {
-      const r = d[p], g = d[p + 1], b = d[p + 2];
+      let r = d[p], g = d[p + 1], b = d[p + 2], gl = 0;
+      if (so) {
+        const a0 = (r0 + XI[x * 2]) * 3, a1 = (r0 + XI[x * 2 + 1]) * 3, b0 = (r1 + XI[x * 2]) * 3, b1 = (r1 + XI[x * 2 + 1]) * 3, fx = XF[x], M_ = sm.m;
+        for (let c = 0; c < 3; c++) { const t = M_[a0 + c] + (M_[a1 + c] - M_[a0 + c]) * fx, u = M_[b0 + c] + (M_[b1 + c] - M_[b0 + c]) * fx; sb[c] = t + (u - t) * fy; }
+        r += (sb[0] - r) * sMix; g += (sb[1] - g) * sMix; b += (sb[2] - b) * sMix;
+        const ly = 0.2126 * sb[0] + 0.7152 * sb[1] + 0.0722 * sb[2]; gl = ly > sThr ? (ly - sThr) * sGl : 0;
+      }
       let R = m0 * r + m1 * g + m2 * b + m3, G = m4 * r + m5 * g + m6 * b + m7, B = m8 * r + m9 * g + m10 * b + m11;
       R = Lr[R < 0 ? 0 : R > 255 ? 255 : R | 0]; G = Lg[G < 0 ? 0 : G > 255 ? 255 : G | 0]; B = Lb[B < 0 ? 0 : B > 255 ? 255 : B | 0];
+      if (gl > 0) { R = 255 - (255 - R) * (1 - gl * sb[0] * tR); G = 255 - (255 - G) * (1 - gl * sb[1] * tG); B = 255 - (255 - B) * (1 - gl * sb[2] * tB); }
       const n = (clump ? row[x >> 1] * 0.7 + rnd() * 0.3 : rnd()) * amp;
       d[p] = R + n * (R < 128 ? R : 255 - R); d[p + 1] = G + n * (G < 128 ? G : 255 - G); d[p + 2] = B + n * (B < 128 ? B : 255 - B);
     }

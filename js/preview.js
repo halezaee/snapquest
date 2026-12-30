@@ -7,6 +7,9 @@
 //     -> Dazz light leak (screen; the fxLayers canvases of the leak the next photo gets, uploaded as textures)
 //     -> event stamp (v1.0.14: orange LCD "NAME - DD.MM.YYYY", glow, no box; filters.js stampLayer canvas drawn in PHOTO coordinates, mapped onto the part of the
 //     photo the viewfinder shows, so it sits exactly where the saved photo will have it). Vivid's RGB fringing = 3 taps.
+//     Vivid v2 "soft" (diffusion + highlight glow): the frame is box-sampled into a tiny framebuffer (filters.js softSize,
+//     160 px long edge; 4x4 taps per texel), blurred with the same 9-tap gaussian in two passes (H then V), and the main
+//     shader mixes / screens it exactly like shadePixels does.
 //     Cover-fit, 2x digital crop and the front-camera mirror are texture coordinates. Canvas = viewfinder CSS size x
 //     min(devicePixelRatio, 2). No per-frame readback (one tiny sanity readback at frame 12: a black GL image while
 //     the camera is not black means the GPU path is broken on this device -> 2D).
@@ -14,7 +17,7 @@
 //     (shadePixels + fxLayers per frame, <=30 fps, <=720 px, adaptive downscale) on a fresh canvas element.
 //  3. If that throws too: .viewfinder.raw = the raw, unfiltered video.
 // Stats for tests/debug live in canvas._pv (a JS object, not DOM attributes, so nothing restyles per frame).
-import { shadePixels, fxLayers, drawLayers, glParams, stampLayer, stampFontsReady, stampSpec } from "./filters.js";
+import { shadePixels, fxLayers, drawLayers, glParams, stampLayer, stampFontsReady, stampSpec, softSize, SOFT_W } from "./filters.js";
 
 const MAX_EDGE = 720, MIN_DT = 1000 / 30;   // 2D fallback: <=720 px long edge, <=30 fps
 const GL_MAX_EDGE = 2048;                     // GL: viewfinder size x dpr(<=2), capped for big tablets
@@ -30,7 +33,8 @@ precision highp float;
 precision mediump float;
 #endif
 varying vec2 v;
-uniform sampler2D uVid, uLut, uVig, uLeak, uStamp;
+uniform sampler2D uVid, uLut, uVig, uLeak, uStamp, uSoft;
+uniform float uHasSoft, uSMix, uSThr, uSGlow; uniform vec3 uSTint;   // filters.js soft (Vivid v2)
 uniform vec4 uStXf;           // photo uv = uStXf.xy + view uv * uStXf.zw (stamp layer)
 uniform float uCa, uHasStamp;
 uniform vec4 uSrc;            // video uv = uSrc.xy + view uv * uSrc.zw (cover fit + digital zoom)
@@ -46,8 +50,14 @@ void main() {
     c.r = texture2D(uVid, uSrc.xy + (0.5 + (u - 0.5) * (1.0 + uCa)) * uSrc.zw).r;
     c.b = texture2D(uVid, uSrc.xy + (0.5 + (u - 0.5) * (1.0 - uCa)) * uSrc.zw).b;
   }
+  vec3 sb = vec3(0.0); float gw = 0.0;
+  if (uHasSoft > 0.5) {                                   // small blurred frame (framebuffer rows run bottom-up: flip v)
+    sb = texture2D(uSoft, vec2(v.x, 1.0 - v.y)).rgb; c = mix(c, sb, uSMix);
+    gw = max(dot(sb, vec3(0.2126, 0.7152, 0.0722)) - uSThr, 0.0) * uSGlow;
+  }
   vec3 m = vec3(dot(uM0, c), dot(uM1, c), dot(uM2, c)) + uOff;
   c = vec3(texture2D(uLut, vec2(lut(m.r), 0.5)).r, texture2D(uLut, vec2(lut(m.g), 0.5)).g, texture2D(uLut, vec2(lut(m.b), 0.5)).b);
+  if (gw > 0.0) c = 1.0 - (1.0 - c) * (1.0 - gw * sb * uSTint);                       // highlight glow (screen)
   vec2 px = floor(gl_FragCoord.xy);
   float n = hash(px + uSeed);
   if (uClump > 0.5) n = hash(floor(px * 0.5) + uSeed.yx + 517.0) * 0.7 + n * 0.3;  // 2x2 clumps, like shadePixels
@@ -59,6 +69,29 @@ void main() {
     if (sp.x >= 0.0 && sp.y >= 0.0 && sp.x <= 1.0 && sp.y <= 1.0) { vec4 s = texture2D(uStamp, sp); c = mix(c, s.rgb, s.a); }
   }
   gl_FragColor = vec4(c, 1.0);
+}`;
+
+// soft pass 1: box-sample the (cropped / zoomed / mirrored) video into the small framebuffer: 4x4 taps per texel
+const FS_DOWN = `precision mediump float;
+varying vec2 v;
+uniform sampler2D uVid; uniform vec4 uSrc; uniform float uMirror; uniform vec2 uTx;
+void main() {
+  vec3 a = vec3(0.0);
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+    vec2 q = v + (vec2(float(i), float(j)) * 0.25 - 0.375) * uTx;
+    q = vec2(uMirror > 0.5 ? 1.0 - q.x : q.x, q.y);
+    a += texture2D(uVid, uSrc.xy + clamp(q, 0.0, 1.0) * uSrc.zw).rgb;
+  }
+  gl_FragColor = vec4(a / 16.0, 1.0);
+}`;
+// soft passes 2+3: 9-tap gaussian (filters.js SOFT_W) along uDir, texel centres exact (CLAMP_TO_EDGE = the CPU's clamped edges)
+const VS_TC = `attribute vec2 p; varying vec2 t; void main() { t = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`;
+const FS_BLUR = `precision mediump float;
+varying vec2 t; uniform sampler2D uTex; uniform vec2 uDir; uniform float uW[5];
+void main() {
+  vec3 a = texture2D(uTex, t).rgb * uW[0];
+  for (int k = 1; k < 5; k++) a += (texture2D(uTex, t + uDir * float(k)).rgb + texture2D(uTex, t - uDir * float(k)).rgb) * uW[k];
+  gl_FragColor = vec4(a, 1.0);
 }`;
 
 export class Preview {
@@ -195,21 +228,28 @@ export class Preview {
     const gl = this.gl; if (!gl || gl.isContextLost()) return false;
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error("shader: " + gl.getShaderInfoLog(s)); return s; };
-    const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
-    gl.bindAttribLocation(pr, 0, "p"); gl.linkProgram(pr);
-    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error("link: " + gl.getProgramInfoLog(pr));
+    const prog = (vs, fs) => { const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
+      gl.bindAttribLocation(pr, 0, "p"); gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error("link: " + gl.getProgramInfoLog(pr)); return pr; };
+    const pDown = prog(VS, FS_DOWN), pBlur = prog(VS_TC, FS_BLUR), pr = prog(VS, FS);
+    this.P = { main: pr, down: pDown, blur: pBlur };
+    this.UD = { uVid: gl.getUniformLocation(pDown, "uVid"), uSrc: gl.getUniformLocation(pDown, "uSrc"), uMirror: gl.getUniformLocation(pDown, "uMirror"), uTx: gl.getUniformLocation(pDown, "uTx") };
+    this.UB = { uTex: gl.getUniformLocation(pBlur, "uTex"), uDir: gl.getUniformLocation(pBlur, "uDir") };
+    gl.useProgram(pDown); gl.uniform1i(this.UD.uVid, 0);
+    gl.useProgram(pBlur); gl.uniform1i(this.UB.uTex, 6); gl.uniform1fv(gl.getUniformLocation(pBlur, "uW"), new Float32Array(SOFT_W));
     gl.useProgram(pr);
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    const U = {}; for (const n of ["uVid", "uLut", "uVig", "uLeak", "uSrc", "uMirror", "uAmp", "uClump", "uHasVig", "uHasLeak", "uM0", "uM1", "uM2", "uOff", "uSeed", "uStamp", "uStXf", "uCa", "uHasStamp"]) U[n] = gl.getUniformLocation(pr, n);
+    const U = {}; for (const n of ["uVid", "uLut", "uVig", "uLeak", "uSrc", "uMirror", "uAmp", "uClump", "uHasVig", "uHasLeak", "uM0", "uM1", "uM2", "uOff", "uSeed", "uStamp", "uStXf", "uCa", "uHasStamp", "uSoft", "uHasSoft", "uSMix", "uSThr", "uSGlow", "uSTint"]) U[n] = gl.getUniformLocation(pr, n);
     const tex = (unit, filter) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); return t; };
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    this.T = { vid: tex(0, gl.LINEAR), lut: tex(1, gl.NEAREST), vig: tex(2, gl.LINEAR), leak: tex(3, gl.LINEAR), stamp: tex(4, gl.LINEAR) };
-    gl.uniform1i(U.uVid, 0); gl.uniform1i(U.uLut, 1); gl.uniform1i(U.uVig, 2); gl.uniform1i(U.uLeak, 3); gl.uniform1i(U.uStamp, 4);
+    this.T = { vid: tex(0, gl.LINEAR), lut: tex(1, gl.NEAREST), vig: tex(2, gl.LINEAR), leak: tex(3, gl.LINEAR), stamp: tex(4, gl.LINEAR), softA: tex(5, gl.LINEAR), softB: tex(6, gl.LINEAR) };
+    gl.uniform1i(U.uVid, 0); gl.uniform1i(U.uLut, 1); gl.uniform1i(U.uVig, 2); gl.uniform1i(U.uLeak, 3); gl.uniform1i(U.uStamp, 4); gl.uniform1i(U.uSoft, 5);
+    this.FB = { a: gl.createFramebuffer(), b: gl.createFramebuffer() }; this.softWH = ""; this.soft = null;
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     this.U = U; this.glFilter = ""; this.layerKey = ""; this.stampKey = ""; this.vidUp = false; this.newFrame = true; this.checked = false;
     const e = gl.getError(); if (e && e !== gl.CONTEXT_LOST_WEBGL) throw new Error("gl error " + e);
@@ -226,6 +266,8 @@ export class Preview {
       const P = glParams(st.filterId), M = P.M;
       gl.uniform3f(U.uM0, M[0], M[1], M[2]); gl.uniform3f(U.uM1, M[4], M[5], M[6]); gl.uniform3f(U.uM2, M[8], M[9], M[10]); gl.uniform3f(U.uOff, M[3], M[7], M[11]);
       gl.uniform1f(U.uAmp, P.amp); gl.uniform1f(U.uClump, P.clump ? 1 : 0); gl.uniform1f(U.uCa, P.ca);
+      const so = P.soft; this.soft = so; gl.uniform1f(U.uHasSoft, so ? 1 : 0);
+      if (so) { gl.uniform1f(U.uSMix, so.mix); gl.uniform1f(U.uSThr, so.thr / 255); gl.uniform1f(U.uSGlow, so.glow / (1 - so.thr / 255)); gl.uniform3f(U.uSTint, so.tint[0], so.tint[1], so.tint[2]); }
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.T.lut);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, P.lut);
       this.glFilter = st.filterId;
@@ -248,6 +290,7 @@ export class Preview {
       this.newFrame = false; this.vidUp = true; this.lastUp = t0; this.stats.uploads = (this.stats.uploads || 0) + 1;
     }
     const [sx, sy, sw, sh, vw, vh] = this.srcRect(W, H, st.zoom);
+    if (this.soft) this.softPasses(W, H, [sx / vw, sy / vh, sw / vw, sh / vh], st.mirror);
     gl.uniform4f(U.uSrc, sx / vw, sy / vh, sw / vw, sh / vh);
     const sm = this.stampMap(W, H, st, sx, sy, sw, sh, vw, vh);
     if (sm.key !== this.stampKey) {
@@ -263,6 +306,30 @@ export class Preview {
     if (this.frames === 1) { const e = gl.getError(); if (e && e !== gl.CONTEXT_LOST_WEBGL) throw new Error("gl error " + e); }
     if (this.frames === 12 && !this.checked) { this.checked = true; this.sanity(W, H); }
     this.firstFrame();
+  }
+  // Vivid v2 soft: video -> small framebuffer A (box sampled) -> B (horizontal blur) -> A (vertical blur); main samples A (unit 5)
+  softPasses(W, H, src, mirror) {
+    const gl = this.gl, [w, h] = softSize(W, H), T = this.T, FB = this.FB;
+    if (this.softWH !== w + "x" + h) {
+      for (const [t, fb, unit] of [[T.softA, FB.a, 5], [T.softB, FB.b, 6]]) {
+        gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { gl.bindFramebuffer(gl.FRAMEBUFFER, null); throw new Error("soft framebuffer incomplete"); }
+      }
+      this.softWH = w + "x" + h;
+    }
+    gl.viewport(0, 0, w, h);
+    gl.useProgram(this.P.down); gl.bindFramebuffer(gl.FRAMEBUFFER, FB.a);
+    gl.uniform4f(this.UD.uSrc, src[0], src[1], src[2], src[3]); gl.uniform1f(this.UD.uMirror, mirror ? 1 : 0); gl.uniform2f(this.UD.uTx, 1 / w, 1 / h);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.useProgram(this.P.blur);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, T.softA); gl.bindFramebuffer(gl.FRAMEBUFFER, FB.b);
+    gl.uniform2f(this.UB.uDir, 1 / w, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindTexture(gl.TEXTURE_2D, T.softB); gl.bindFramebuffer(gl.FRAMEBUFFER, FB.a);
+    gl.uniform2f(this.UB.uDir, 0, 1 / h); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindTexture(gl.TEXTURE_2D, T.softB);   // unit 6 keeps B (never sampled by main); A stays on unit 5
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(this.P.main); gl.viewport(0, 0, W, H);
   }
   // once: GL output black while the camera frame is not -> the GPU video path is broken here (seen on some old iOS builds)
   sanity(W, H) {

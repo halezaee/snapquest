@@ -1,4 +1,4 @@
-"""SnapQuest camera test (v1.0.14: one orange LCD stamp "NAME - DD.MM.YYYY" with glow, no box, on every filter; v1.0.11: boxed stamp; v1.0.10: fitted Dazz / Kodak-style Vivid looks + event-name stamp; v1.0.8): WebGL live preview (2D canvas + raw fallbacks) + film filters (preview vs baked JPEG), lens zoom, no page zoom.
+"""SnapQuest camera test (v1.0.21: Vivid v2 = Hale's reference look (teal-cool blacks, green-cream compressed highlights, sat x1.6, soft diffusion + highlight glow) incl. GL soft passes == CPU; v1.0.14: one orange LCD stamp "NAME - DD.MM.YYYY" with glow, no box, on every filter; v1.0.11: boxed stamp; v1.0.10: fitted Dazz / Kodak-style Vivid looks + event-name stamp; v1.0.8): WebGL live preview (2D canvas + raw fallbacks) + film filters (preview vs baked JPEG), lens zoom, no page zoom.
 Headless Chromium (default) or WebKit (ENGINE=webkit, closest to iOS Safari) with a fake camera, mocked API + storage.
 
   python3 camera_fx.py            -> screenshots in ../../screenshots/v108-<engine>/, report.json there
@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.dirname(HERE)
 ENGINE = os.environ.get("ENGINE", "chromium"); PART = os.environ.get("FX_PART", "all")
 THEME = os.environ.get("FX_THEME", "pixel")  # v1.0.13: event theme of the mocked event (pixel | digicam | wedding v1.0.19)
-OUT = os.path.join(APP, "..", "screenshots", "v119-" + ENGINE + ("" if THEME == "pixel" else "-" + THEME)); os.makedirs(OUT, exist_ok=True)
+OUT = os.path.join(APP, "..", "screenshots", "v121-" + ENGINE + ("" if THEME == "pixel" else "-" + THEME)); os.makedirs(OUT, exist_ok=True)
 GLFPS = 20  # headless = software GL (SwiftShader / WebKit software compositing): the compositor, not our code, caps rAF here
 PORT = int(os.environ.get("FX_PORT", "8131")); BASE = f"http://localhost:{PORT}/"
 SB = "https://luyyfrhhjiczvugkjblq.supabase.co"; API = SB + "/functions/v1/api"
@@ -253,6 +253,17 @@ LOOK_JS = r"""async (patches) => { const F = await import('./js/filters.js'); co
     const X = f((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047), Y = f(0.2126 * R + 0.7152 * G + 0.0722 * B), Z = f((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
     return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)]; };
   const dE = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  // Vivid v2: a grey ramp (blocks wide enough that the soft blur leaves their centres alone) -> Lab a/b per output luma band
+  // vs the fitted grey targets, + black/white of the ramp ends (the fit itself is measured against Hale's photos in work/vividfit/evaljs.py)
+  { const lv = [0, 8, 20, 35, 55, 80, 105, 130, 155, 180, 205, 230, 255], BW = 48, W = lv.length * BW, H = 48, d = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = lv[Math.floor(x / BW)], i = (y * W + x) * 4; d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; }
+    F.shadePixels(d, W, H, "vivid", () => 0);
+    // grey targets of the v2 fit (work/vividfit/fit4.json): the grey mapping that reproduces the references' band tints on real photos
+    const REF = [[5, -1.73, -1.25], [27, -4.73, -0.27], [60, -5.49, 1.83], [105, -5.48, 3.59], [155, -6.97, 4.16], [200, -8.82, 3.37], [238, -9.65, -0.17]];
+    const rows = lv.map((v, k) => { const i = ((H >> 1) * W + k * BW + (BW >> 1)) * 4, c = [d[i], d[i + 1], d[i + 2]], L = lab(...c), Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+      let a = REF[0][1], b = REF[0][2]; for (let j = 0; j < REF.length - 1; j++) if (Y >= REF[j][0]) { const t = Math.min(1, (Y - REF[j][0]) / (REF[j + 1][0] - REF[j][0])); a = REF[j][1] + (REF[j + 1][1] - REF[j][1]) * t; b = REF[j][2] + (REF[j + 1][2] - REF[j][2]) * t; }
+      return { in: v, rgb: c, a: +L[1].toFixed(2), b: +L[2].toFixed(2), ref: [+a.toFixed(2), +b.toFixed(2)], dab: +Math.hypot(L[1] - a, L[2] - b).toFixed(2) }; });
+    out.vivid2 = { ramp: rows, dab_mean: +(rows.slice(1).reduce((s, r) => s + r.dab, 0) / (rows.length - 1)).toFixed(2), black: rows[0].rgb, white: rows[rows.length - 1].rgb }; }
   for (const [fid, set] of [["dazz", "dazz"], ["vivid", "kodak"]]) {
     const P = patches[set], d = new Uint8ClampedArray(P.length * 4); P.forEach(([b], i) => { d.set([Math.round(b[0]), Math.round(b[1]), Math.round(b[2]), 255], i * 4); });
     const g = new Uint8ClampedArray(d); F.shadePixels(g, P.length, 1, fid, () => 0);
@@ -407,7 +418,7 @@ def main():
                 ok(f"{dom}: B&W has no colour", S["bw"]["chroma"] < 4, round(S["bw"]["chroma"], 2))
                 if dom == "baked (viewfinder region)": continue  # only used by the preview == bake direction checks below
                 if dom == "baked": ok(f"{dom}: Vivid more colourful (CIELAB chroma) than original and Dazz", S["vivid"]["labC"] > B["labC"] * 1.15 and S["vivid"]["labC"] > S["dazz"]["labC"], (round(B["labC"], 2), round(S["dazz"]["labC"], 2), round(S["vivid"]["labC"], 2)))
-                ok(f"{dom}: Vivid faded film blacks/whites (lifted blacks, soft whites)", S["vivid"]["black"] > B["black"] + 4 and S["vivid"]["white"] < B["white"] - 10, (round(B["black"], 1), round(S["vivid"]["black"], 1), round(B["white"], 1), round(S["vivid"]["white"], 1)))
+                ok(f"{dom}: Vivid v2 blacks only slightly lifted (not faded), highlights compressed", B["black"] - 2 <= S["vivid"]["black"] < B["black"] + 12 and S["vivid"]["white"] < B["white"] - 3, (round(B["black"], 1), round(S["vivid"]["black"], 1), round(B["white"], 1), round(S["vivid"]["white"], 1)))
                 ok(f"{dom}: Dazz blacks never crushed (floor of the fitted curve)", S["dazz"]["black"] >= min(B["black"], 12), (round(B["black"], 1), round(S["dazz"]["black"], 1)))
                 ok(f"{dom}: Dazz mild vignette (corners a bit darker)", S["dazz"]["vig"] < B["vig"] - 0.005, (round(B["vig"], 3), round(S["dazz"]["vig"], 3)))
                 ok(f"{dom}: grain added (Dazz ~> B&W > Vivid >= original)", S["dazz"]["grain"] > S["bw"]["grain"] * (0.75 if dom == "preview" else 0.9) and S["dazz"]["grain"] > B["grain"] * 1.05 and S["vivid"]["grain"] >= B["grain"] * 0.95,
@@ -438,7 +449,10 @@ def main():
                    L_ > 400 and L_ > 8 * R_ + 20 and geo and 0.02 < geo[0] < 0.06 and 0.08 < geo[1] < 0.13 and geo[2] > 0.3 and len(nonor) > 0.3 * len(band), (int(L_), int(R_), geo, len(nonor), len(band), round(spread, 1)))
             look = p.evaluate(LOOK_JS, json.load(open(os.path.join(HERE, "dazz_ref_patches.json")))); REPORT["look"] = look
             ok("Dazz reproduces the Dazz Cam reference patches (mean dE76 < 3.5, was ~15 in v1.0.9)", look["dazz"]["dE_filter"] < 3.5 and look["dazz"]["dE_filter"] < look["dazz"]["dE_raw"] * 0.7, look["dazz"])
-            ok("Vivid = Kodak Grain look, more colourful than the reference (dE76 < 6, chroma > reference)", look["vivid"]["dE_filter"] < 6 and look["vivid"]["chroma_filter"] > look["vivid"]["chroma_ref"] * 1.1, look["vivid"])
+            v2 = look["vivid2"]; bk, wh = v2["black"], v2["white"]
+            ok("Vivid v2 greys carry the fitted reference tint (teal-cool shadows, green-cream highlights; every band a < 0): mean Lab ab distance < 1.5", v2["dab_mean"] < 1.5 and all(r["a"] < 0 for r in v2["ramp"]), (v2["dab_mean"], [(r["in"], r["a"], r["b"], r["ref"]) for r in v2["ramp"]]))
+            ok("Vivid v2 black point slightly lifted + teal (0..8, B >= G >= R), white compressed with G highest (R < 235, G > 240)", max(bk) <= 8 and bk[2] >= bk[1] >= bk[0] and wh[0] < 235 and wh[1] > 240 and wh[1] >= wh[2] >= wh[0], (bk, wh))
+            ok("Vivid v2 is more colourful than the old Kodak-patch reference (patch chroma > ref)", look["vivid"]["chroma_filter"] > look["vivid"]["chroma_ref"] * 1.1, look["vivid"])
             ok("Dazz light leak kept but ~80% weaker", 0.12 < look["leak"]["dazz"] / max(1, look["leak"]["full"]) < 0.28, look["leak"])
             ok("stamp font (DSEG14 LCD) loaded before baking", look["fonts"] and all(look["fontCheck"]), (look["fonts"], look["fontCheck"]))
             for kind, b in look["stamp"].items():
