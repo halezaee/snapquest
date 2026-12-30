@@ -18,9 +18,9 @@ async function tx(mode, fn) {
   });
 }
 // iOS Safari had trouble storing Blobs in IndexedDB in older versions: store ArrayBuffers.
-export async function enqueue(code, full, thumb) {
+export async function enqueue(code, full, thumb, filter = null) {
   const item = { lid: Date.now() + "-" + Math.random().toString(36).slice(2), code, taken_at: new Date().toISOString(),
-    full: await full.arrayBuffer(), thumb: await thumb.arrayBuffer(), photo_id: null };
+    full: await full.arrayBuffer(), thumb: await thumb.arrayBuffer(), photo_id: null, filter };
   await tx("readwrite", (s) => s.put(item));
   return item;
 }
@@ -42,7 +42,7 @@ export async function flush(code, onEvent = () => {}) {
       try {
         let up;
         if (!it.photo_id) {
-          const r = await call("shot_start", { gt, taken_at: it.taken_at });
+          const r = await call("shot_start", { gt, taken_at: it.taken_at, filter: it.filter || null });
           it.photo_id = r.photo_id; await put(it); up = r.upload;
           onEvent({ type: "reserved", shots_left: r.shots_left });
         } else {

@@ -115,14 +115,14 @@ async function guestView(g: any) {
     cameras: g.cameras, shots: g.shots, reveal: g.reveal, theme: g.theme };
   const [{ used }] = await sql`select count(*)::int used from eventcam.guests where event_id = ${g.eid}`;
   const ev = publicEvent(e, used);
-  const photos = await sql`select id, seq, status, path, thumb_path, taken_at from eventcam.photos where guest_id = ${g.id} order by seq`;
+  const photos = await sql`select id, seq, status, path, thumb_path, taken_at, filter from eventcam.photos where guest_id = ${g.id} order by seq`;
   let urls: Record<string, string> = {};
   if (ev.developed) urls = await signMany(photos.filter((p: any) => p.status === "done").flatMap((p: any) => [p.path, p.thumb_path]));
   return {
     event: ev,
     guest: { name: g.name, recovery_code: g.recovery_code, shots_used: g.shots_used, shots_left: Math.max(0, g.shots - g.shots_used) },
     photos: photos.map((p: any) => ({
-      id: p.id, seq: p.seq, status: p.status, taken_at: p.taken_at,
+      id: p.id, seq: p.seq, status: p.status, taken_at: p.taken_at, filter: p.filter,
       url: ev.developed && p.status === "done" ? urls[p.path] ?? null : null,
       thumb: ev.developed && p.status === "done" ? (urls[p.thumb_path] ?? urls[p.path] ?? null) : null,
     })),
@@ -194,8 +194,9 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     const base = `${g.eid}/${g.id}/${String(u.shots_used).padStart(3, "0")}-${id}`;
     let taken = b.taken_at ? new Date(b.taken_at) : new Date();
     if (isNaN(taken.getTime()) || Math.abs(taken.getTime() - Date.now()) > 864e5) taken = new Date();
-    await sql`insert into eventcam.photos(id, event_id, guest_id, seq, path, thumb_path, taken_at)
-              values (${id}, ${g.eid}, ${g.id}, ${u.shots_used}, ${base + ".jpg"}, ${base + "_t.jpg"}, ${taken})`;
+    const filter = ["dazz", "vivid", "bw"].includes(b.filter) ? b.filter : null;
+    await sql`insert into eventcam.photos(id, event_id, guest_id, seq, path, thumb_path, taken_at, filter)
+              values (${id}, ${g.eid}, ${g.id}, ${u.shots_used}, ${base + ".jpg"}, ${base + "_t.jpg"}, ${taken}, ${filter})`;
     return { photo_id: id, seq: u.shots_used, shots_left: g.shots - u.shots_used, upload: await uploadUrls(base + ".jpg", base + "_t.jpg") };
   },
 
@@ -266,7 +267,7 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     const u = await hostUser(req);
     const e = await ownedEvent(u.id, b.code);
     const guests = await sql`select id, name, shots_used, created_at from eventcam.guests where event_id = ${e.id} order by created_at`;
-    const photos = await sql`select id, guest_id, seq, path, thumb_path, taken_at, bytes from eventcam.photos
+    const photos = await sql`select id, guest_id, seq, path, thumb_path, taken_at, bytes, filter from eventcam.photos
                              where event_id = ${e.id} and status = 'done' order by guest_id, seq`;
     const urls = await signMany(photos.flatMap((p: any) => [p.path, p.thumb_path]));
     const total = photos.reduce((s: number, p: any) => s + (p.bytes ?? 0), 0);
@@ -276,7 +277,7 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
       guests: guests.map((g: any) => ({
         id: g.id, name: g.name, shots_used: g.shots_used,
         photos: photos.filter((p: any) => p.guest_id === g.id).map((p: any) => ({
-          id: p.id, seq: p.seq, taken_at: p.taken_at, url: urls[p.path] ?? null, thumb: urls[p.thumb_path] ?? urls[p.path] ?? null,
+          id: p.id, seq: p.seq, taken_at: p.taken_at, filter: p.filter, url: urls[p.path] ?? null, thumb: urls[p.thumb_path] ?? urls[p.path] ?? null,
         })),
       })),
     };

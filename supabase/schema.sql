@@ -49,10 +49,12 @@ create table if not exists eventcam.photos (
   thumb_path  text not null,
   bytes       int,
   taken_at    timestamptz,
+  filter      text check (filter in ('dazz','vivid','bw')),  -- film look chosen in the camera (v1.0.5)
   created_at  timestamptz not null default now(),
   uploaded_at timestamptz,
   unique (guest_id, seq)
 );
+alter table eventcam.photos add column if not exists filter text check (filter in ('dazz','vivid','bw'));
 create index if not exists photos_event_idx on eventcam.photos(event_id, guest_id, seq);
 
 create table if not exists eventcam.attempts (

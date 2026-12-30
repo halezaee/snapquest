@@ -1,7 +1,7 @@
 // SnapQuest service worker: cache the app shell; never cache API / storage traffic.
-const V = "sq-v1.0.4";
+const V = "sq-v1.0.5";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "css/base.css", "css/themes/pixel.css",
-  "js/app.js", "js/api.js", "js/camera.js", "js/config.js", "js/i18n.js", "js/queue.js", "js/theme.js", "js/themes/pixel.js",
+  "js/app.js", "js/api.js", "js/camera.js", "js/config.js", "js/filters.js", "js/i18n.js", "js/queue.js", "js/theme.js", "js/themes/pixel.js",
   "vendor/supabase.js", "vendor/qrcode.js", "fonts/pixel.woff2", "fonts/nunito-700.woff2", "fonts/nunito-800.woff2", "fonts/nunito-900.woff2",
   "icons/icon-192.png", "icons/apple-touch-icon.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });

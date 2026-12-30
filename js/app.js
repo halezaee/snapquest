@@ -2,6 +2,7 @@ import { t, getLang, setLang, fmtDateTime, fmtTime, fmtDate } from "./i18n.js";
 import { applyTheme, art } from "./theme.js";
 import { sb, call, currentUser, displayName, toEmail, guestToken, setGuestToken, clearGuestToken } from "./api.js";
 import { Camera, fromFile, isTouch, click } from "./camera.js";
+import { FILTERS, DEFAULT_FILTER, getFilter, cssFilter, bake, newLeak, drawLeak, drawVignette, drawNoise, sampleScene } from "./filters.js";
 import { enqueue, pending, flush } from "./queue.js";
 import { PUBLIC_BASE, SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 
@@ -16,6 +17,26 @@ let cleanup = null;
 let deferredInstall = null;
 
 applyTheme("pixel");
+
+// ---------- no page zoom (double-tap / pinch), esp. on the camera ----------
+// iOS Safari ignores user-scalable=no, so block its gesture events and fast double-taps too.
+(() => {
+  const typing = (el) => el && el.closest && el.closest("input, textarea, select, [contenteditable]");
+  ["gesturestart", "gesturechange", "gestureend"].forEach((ev) => document.addEventListener(ev, (e) => e.preventDefault(), { passive: false }));
+  document.addEventListener("dblclick", (e) => { if (!typing(e.target)) e.preventDefault(); }, { passive: false });
+  document.addEventListener("touchmove", (e) => { if (e.touches.length > 1 || (typeof e.scale === "number" && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+  let last = 0, sx = 0, sy = 0, moved = false;
+  document.addEventListener("touchstart", (e) => { const t0 = e.touches[0]; sx = t0.clientX; sy = t0.clientY; moved = e.touches.length > 1; }, { passive: true });
+  document.addEventListener("touchmove", (e) => { const t0 = e.touches[0]; if (t0 && Math.hypot(t0.clientX - sx, t0.clientY - sy) > 10) moved = true; }, { passive: true });
+  document.addEventListener("touchend", (e) => {
+    const now = Date.now(), quick = now - last < 320; last = now;
+    if (!quick || moved || e.touches.length || typing(e.target)) return;
+    // 2nd tap of a fast double-tap: stop the zoom, but still deliver the tap to buttons/links
+    e.preventDefault();
+    const el = e.target.closest && e.target.closest("button, a[href], label, [role=button], [role=radio], summary, input[type=checkbox], input[type=radio]");
+    if (el && !el.disabled) el.click();
+  }, { passive: false });
+})();
 
 // ---------- UI helpers ----------
 function toast(msg, err = false, ms = 2600) {
@@ -582,7 +603,11 @@ async function viewCamera(code) {
       </div>
       <div class="viewfinder">
         <video id="vid" playsinline muted autoplay></video>
+        <div class="fx" id="fxl" aria-hidden="true"><div class="fx-mult"></div><div class="fx-screen"></div><div class="fx-grain"></div><canvas class="fx-vig"></canvas><canvas class="fx-leak"></canvas></div>
         <div class="vf-corners"><i></i><i></i><i></i><i></i></div>
+        <div class="fbar" id="fbar" role="radiogroup" aria-label="${t("filter")}">
+          ${FILTERS.map((f) => `<button type="button" class="fbtn" role="radio" aria-checked="false" data-f="${f.id}"><span class="fdot"><canvas width="72" height="72"></canvas></span><span class="flbl">${esc(f.label)}</span></button>`).join("")}
+        </div>
         <div class="flashfx" id="fx"></div>
         <div class="cam-q" id="qstat" hidden></div>
         <div class="msg" id="vmsg" hidden></div>
@@ -595,14 +620,73 @@ async function viewCamera(code) {
           <button class="cbtn" id="flash" aria-label="${t("flash")}" hidden>${art("icon", "flash")}</button>
         </div>
         <button class="shutter" id="shoot" aria-label="Shutter"></button>
-        <div class="side r"><button class="cbtn" id="flip" aria-label="${t("flip")}" hidden>${art("icon", "flip")}</button></div>
+        <div class="side r"><button class="cbtn zbtn" id="zoom" aria-label="${t("zoom")}" hidden><span>1x</span></button><button class="cbtn" id="flip" aria-label="${t("flip")}" hidden>${art("icon", "flip")}</button></div>
       </div>
     </div>`;
   const cam = new Camera($("#vid"));
   const shoot = $("#shoot"), vmsg = $("#vmsg");
   let mode = "live", busy = false, alive = true;
   const setCount = () => { $("#cnt").textContent = String(Math.max(0, left)).padStart(2, "0"); shoot.disabled = left <= 0 || st.event.ended; };
-  const showMsg = (html) => { vmsg.hidden = false; vmsg.innerHTML = html; };
+  const showMsg = (html) => { vmsg.hidden = false; vmsg.innerHTML = html; $("#fbar").hidden = true; };
+
+  // ---- film filters: live preview layers + button thumbnails; the same look is baked into the photo ----
+  let filterId = localStorage.getItem("sq-cam-filter"); if (!FILTERS.some((f) => f.id === filterId)) filterId = DEFAULT_FILTER;
+  let leak = newLeak();
+  const vid = $("#vid"), fxl = $("#fxl");
+  const drawFxCanvas = (sel, fn) => {
+    const c = fxl.querySelector(sel), r = fxl.getBoundingClientRect();
+    c.width = 120; c.height = Math.max(40, Math.round(120 * (r.height || 160) / (r.width || 120)));
+    fn(c.getContext("2d"), c.width, c.height);
+  };
+  const grainTile = {};
+  const setFilter = (id) => {
+    filterId = id; const f = getFilter(id);
+    try { localStorage.setItem("sq-cam-filter", id); } catch {}
+    vid.style.filter = vid.style.webkitFilter = cssFilter(f);
+    fxl.dataset.f = id;
+    const m = fxl.querySelector(".fx-mult"), sc = fxl.querySelector(".fx-screen");
+    m.hidden = !f.mult; if (f.mult) m.style.background = `rgb(${f.mult})`;
+    sc.hidden = !f.screen; if (f.screen) sc.style.background = `rgb(${f.screen})`;
+    if (!grainTile[id]) { const c = document.createElement("canvas"); c.width = c.height = 160; drawNoise(c.getContext("2d"), 160, 160, f.grain, f.clump); grainTile[id] = c.toDataURL(); }
+    const gl = fxl.querySelector(".fx-grain"), gs = Math.round(160 * 1.5 / Math.max(1, devicePixelRatio || 1)); // ~1.5 device px per grain, like the photo seen full screen
+    gl.style.backgroundImage = `url(${grainTile[id]})`; gl.style.backgroundSize = `${gs}px ${gs}px`;
+    fxl.querySelector(".fx-vig").hidden = !f.vignette; if (f.vignette) drawFxCanvas(".fx-vig", (c, w, h) => drawVignette(c, w, h, f.vignette));
+    fxl.querySelector(".fx-leak").hidden = !f.leak; if (f.leak) drawFxCanvas(".fx-leak", (c, w, h) => drawLeak(c, w, h, leak));
+    $$(".fbtn").forEach((b) => { const on = b.dataset.f === id; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
+  };
+  const nextLeak = () => { leak = newLeak(); if (getFilter(filterId).leak) drawFxCanvas(".fx-leak", (c, w, h) => drawLeak(c, w, h, leak)); };
+  $$(".fbtn").forEach((b) => { b.onclick = () => setFilter(b.dataset.f); });
+  const thumbs = () => {
+    const live = vid.videoWidth && cam.stream?.active && mode === "live";
+    $$(".fbtn canvas").forEach((c) => {
+      const g = c.getContext("2d", { willReadFrequently: true }), W = c.width, H = c.height;
+      g.save();
+      if (live) {
+        const z = cam.digital || 1, s = Math.min(vid.videoWidth, vid.videoHeight) / z;
+        if (cam.facing === "user") { g.translate(W, 0); g.scale(-1, 1); }
+        g.drawImage(vid, (vid.videoWidth - s) / 2, (vid.videoHeight - s) / 2, s, s, 0, 0, W, H);
+      } else sampleScene(g, W, H);
+      g.restore();
+      bake(c, c.closest(".fbtn").dataset.f, leak);
+    });
+  };
+  let grainT = 0;
+  const grainLoop = (ts) => {
+    if (!alive) return;
+    if (ts - grainT > 80) { grainT = ts; const gl = fxl.querySelector(".fx-grain"); gl.style.backgroundPosition = `${(Math.random() * 100) | 0}px ${(Math.random() * 100) | 0}px`; }
+    requestAnimationFrame(grainLoop);
+  };
+  let thumbTick = 0;
+
+  // ---- zoom (.5x ultra-wide / 1x main / 2x) ----
+  const zb = $("#zoom"); let zbusy = false;
+  const fmtZ = (z) => (z === 0.5 ? ".5" : String(z)) + "x";
+  const updZoom = () => { const z = cam.zooms(); zb.hidden = !z.length || mode !== "live"; zb.querySelector("span").textContent = fmtZ(cam.zoom); zb.classList.toggle("on", cam.zoom !== 1); zb.dataset.z = cam.zoom; };
+  zb.onclick = async () => {
+    if (zbusy || busy) return; zbusy = true; zb.classList.add("busy");
+    try { await cam.setZoom(cam.nextZoom()); } catch { try { await cam.start("environment"); } catch {} }
+    finally { zbusy = false; zb.classList.remove("busy"); updZoom(); $("#flash").hidden = !cam.hasTorch; }
+  };
   const updQ = async (extra) => {
     const n = (await pending(code)).length; const q = $("#qstat"); if (!q) return;
     if (n) { q.hidden = false; q.textContent = navigator.onLine ? t("uploading", { n }) : t("offline_q", { n }); }
@@ -624,12 +708,13 @@ async function viewCamera(code) {
       if (!Camera.supported()) throw new Error("unsupported");
       await cam.start(facing);
       if (!alive) { cam.stop(); return; }
-      mode = "live";
+      mode = "live"; $("#fbar").hidden = false;
       $("#flash").hidden = !cam.hasTorch;
       $("#flip").hidden = !(await cam.hasMultiple());
+      updZoom(); thumbs();
       if (left <= 0) showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`);
     } catch (e) {
-      mode = touch ? "native" : "none";
+      mode = touch ? "native" : "none"; updZoom();
       showMsg(`<p><b>${t("cam_denied")}</b></p><p class="small">${touch ? t("cam_allow") : t("cam_desktop")}</p>
         ${touch ? `<button class="btn" id="nat">${t("cam_native")}</button>` : ""}
         ${Camera.supported() ? `<button class="btn ghost" id="retry">${t("cam_retry")}</button>` : ""}`);
@@ -639,23 +724,24 @@ async function viewCamera(code) {
   }
   let flashOn = false;
   $("#flash").onclick = () => { flashOn = !flashOn; $("#flash").classList.toggle("on", flashOn); };
-  $("#flip").onclick = () => startLive(cam.facing === "environment" ? "user" : "environment");
+  $("#flip").onclick = () => { if (!zbusy) startLive(cam.facing === "environment" ? "user" : "environment"); };
 
   async function took(blobs) {
     left -= 1; setCount();
-    await enqueue(code, blobs.full, blobs.thumb);
+    await enqueue(code, blobs.full, blobs.thumb, filterId);
     updQ(); doFlush();
     if (left <= 0) setTimeout(() => showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`), 600);
   }
   shoot.onclick = async () => {
     if (busy || left <= 0) return;
     if (mode === "native") { $("#native").click(); return; }
-    if (mode !== "live") return;
+    if (mode !== "live" || zbusy) return;
     busy = true; shoot.disabled = true;
     try {
       if (flashOn && cam.hasTorch) { await cam.setTorch(true); await new Promise((r) => setTimeout(r, 350)); }
-      const blobs = await cam.capture();
+      const blobs = await cam.capture(filterId, leak);
       if (flashOn) cam.setTorch(false);
+      nextLeak();
       click(); const fx = $("#fx"); fx.classList.remove("go"); void fx.offsetWidth; fx.classList.add("go");
       await took(blobs);
     } catch (e) { toast(t("err_generic"), true); }
@@ -664,7 +750,7 @@ async function viewCamera(code) {
   $("#native").addEventListener("change", async (e) => {
     const f = e.target.files?.[0]; e.target.value = "";
     if (!f || left <= 0) return;
-    try { click(); await took(await fromFile(f)); } catch (err) { toast(errMsg(err.message), true, 4000); }
+    try { click(); await took(await fromFile(f, filterId, leak)); nextLeak(); } catch (err) { toast(errMsg(err.message), true, 4000); }
   });
 
   const online = () => doFlush();
@@ -672,7 +758,9 @@ async function viewCamera(code) {
   const vis = () => { if (document.visibilityState === "visible" && mode === "live" && !cam.stream?.active) startLive(cam.facing); };
   document.addEventListener("visibilitychange", vis);
   const tick = setInterval(doFlush, 15000);
-  cleanup = () => { alive = false; cam.stop(); window.removeEventListener("online", online); document.removeEventListener("visibilitychange", vis); clearInterval(tick); };
+  cleanup = () => { alive = false; cam.stop(); window.removeEventListener("online", online); document.removeEventListener("visibilitychange", vis); clearInterval(tick); clearInterval(thumbTick); };
+  setFilter(filterId); thumbs(); requestAnimationFrame(grainLoop);
+  thumbTick = setInterval(() => { if (document.visibilityState === "visible") thumbs(); }, 700);
   startLive("environment");
   doFlush(); updQ();
 }

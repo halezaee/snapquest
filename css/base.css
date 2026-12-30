@@ -244,6 +244,37 @@ label.lbl { display: block; font-weight: 900; margin: 14px 0 6px; font-size: 16p
 .deck-label span { font-family: var(--font-display); font-size: 9px; color: var(--ink); letter-spacing: .08em; }
 .deck-label b { font-family: var(--font-display); font-weight: 400; font-size: 8px; background: var(--ink); color: var(--cam-body); padding: 3px 5px; border-radius: 3px; }
 .cam-deck { padding-top: 32px; }
+
+/* no page zoom on double-tap anywhere; camera never selects or pops callouts */
+html, body, button, a, label, input, select, textarea, [role=button], [role=radio] { touch-action: manipulation; }
+.cam { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+.cam .msg, .cam .msg * { touch-action: manipulation; }
+
+/* film look preview layers (same maths as the baked photo, see js/filters.js) */
+.viewfinder video { transform-origin: 50% 50%; transition: transform .18s steps(3); }
+.fx { position: absolute; inset: 0; pointer-events: none; }
+.fx > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fx-mult { mix-blend-mode: multiply; }
+.fx-screen { mix-blend-mode: screen; }
+.fx-grain { mix-blend-mode: overlay; background-repeat: repeat; background-size: 160px 160px; image-rendering: pixelated; }
+.fx-vig { mix-blend-mode: multiply; }
+.fx-leak { mix-blend-mode: screen; }
+
+/* filter picker: three round buttons between the bottom corner brackets */
+.fbar { position: absolute; left: 44px; right: 44px; bottom: 12px; display: flex; justify-content: center; align-items: flex-end; gap: 6px; z-index: 2; }
+.fbtn { flex: 0 1 72px; min-width: 52px; min-height: 44px; padding: 0; border: 0; background: none; color: #fff; display: flex; flex-direction: column; align-items: center; gap: 4px; cursor: pointer; }
+.fdot { display: block; width: 50px; height: 50px; border-radius: 50%; overflow: hidden; border: 3px solid #000; box-shadow: 0 0 0 3px rgba(255,255,255,.85), 0 4px 0 3px rgba(0,0,0,.55); background: var(--cam-screen); transition: transform .12s steps(2); }
+.fdot canvas { width: 100%; height: 100%; image-rendering: var(--pixel-render); }
+.fbtn.on .fdot { box-shadow: 0 0 0 4px var(--accent), 0 4px 0 4px #000; transform: translateY(-3px); }
+.fbtn:active .fdot { transform: translateY(1px); }
+.flbl { font-family: var(--font-display); font-size: 8px; line-height: 1.25; letter-spacing: .06em; white-space: nowrap; padding: 2px 4px; border-radius: 4px; background: rgba(0,0,0,.6); }
+.fbtn.on .flbl { background: var(--accent); color: var(--accent-ink); }
+.fbtn:focus-visible { outline: none; } .fbtn:focus-visible .fdot { box-shadow: 0 0 0 4px var(--accent), var(--focus); }
+
+/* zoom button: current lens in pixel font */
+.zbtn span { font-family: var(--font-display); font-size: 12px; line-height: 1; letter-spacing: -.02em; }
+.zbtn.on { background: var(--accent); color: var(--accent-ink); }
+.zbtn.busy span { opacity: .45; }
 /* wide screens: tile the scene at a sensible size instead of stretching it */
 @media (min-width: 721px) {
   .hero { background-repeat: repeat-x; background-position: center bottom; background-size: 720px 450px; }
@@ -298,5 +329,7 @@ label.lbl { display: block; font-weight: 900; margin: 14px 0 6px; font-size: 16p
   .cbtn { width: 48px; height: 48px; }
   .shutter { width: 76px; height: 76px; margin: 0; }
   .viewfinder .msg { padding: 10px; gap: 8px; }
+  .fbar { bottom: 8px; gap: 4px; }
+  .fdot { width: 40px; height: 40px; }
   .viewfinder .msg p { margin: 0; }
 }
