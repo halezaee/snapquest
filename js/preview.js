@@ -4,7 +4,9 @@
 //  1. WebGL (default): each animation frame the current video frame is uploaded as a texture and drawn through a
 //     fragment shader that does the SAME look as the baked photo: filters.js colour matrix -> tone LUT (the exact
 //     per-filter table, as a 256x1 texture) -> overlay grain (hash noise, new seed every frame) -> vignette (multiply)
-//     -> Dazz light leak (screen; the fxLayers canvases of the leak the next photo gets, uploaded as textures).
+//     -> Dazz light leak (screen; the fxLayers canvases of the leak the next photo gets, uploaded as textures)
+//     -> event-name stamp (v1.0.10: filters.js stampLayer canvas drawn in PHOTO coordinates, mapped onto the part of the
+//     photo the viewfinder shows, so it sits exactly where the saved photo will have it). Vivid's RGB fringing = 3 taps.
 //     Cover-fit, 2x digital crop and the front-camera mirror are texture coordinates. Canvas = viewfinder CSS size x
 //     min(devicePixelRatio, 2). No per-frame readback (one tiny sanity readback at frame 12: a black GL image while
 //     the camera is not black means the GPU path is broken on this device -> 2D).
@@ -12,7 +14,7 @@
 //     (shadePixels + fxLayers per frame, <=30 fps, <=720 px, adaptive downscale) on a fresh canvas element.
 //  3. If that throws too: .viewfinder.raw = the raw, unfiltered video.
 // Stats for tests/debug live in canvas._pv (a JS object, not DOM attributes, so nothing restyles per frame).
-import { shadePixels, fxLayers, drawLayers, glParams } from "./filters.js";
+import { shadePixels, fxLayers, drawLayers, glParams, stampLayer, stampFontsReady } from "./filters.js";
 
 const MAX_EDGE = 720, MIN_DT = 1000 / 30;   // 2D fallback: <=720 px long edge, <=30 fps
 const GL_MAX_EDGE = 2048;                     // GL: viewfinder size x dpr(<=2), capped for big tablets
@@ -28,7 +30,9 @@ precision highp float;
 precision mediump float;
 #endif
 varying vec2 v;
-uniform sampler2D uVid, uLut, uVig, uLeak;
+uniform sampler2D uVid, uLut, uVig, uLeak, uStamp;
+uniform vec4 uStXf;           // photo uv = uStXf.xy + view uv * uStXf.zw (stamp layer)
+uniform float uCa, uHasStamp;
 uniform vec4 uSrc;            // video uv = uSrc.xy + view uv * uSrc.zw (cover fit + digital zoom)
 uniform float uMirror, uAmp, uClump, uHasVig, uHasLeak;
 uniform vec3 uM0, uM1, uM2, uOff; // filters.js 3x4 matrix rows + offsets (0..1 units)
@@ -38,6 +42,10 @@ float lut(float x) { return (floor(clamp(x, 0.0, 1.0) * 255.0) + 0.5) / 256.0; }
 void main() {
   vec2 u = vec2(uMirror > 0.5 ? 1.0 - v.x : v.x, v.y);
   vec3 c = texture2D(uVid, uSrc.xy + u * uSrc.zw).rgb;
+  if (uCa > 0.0) {                                                                   // radial RGB fringing, like filters.js fringe()
+    c.r = texture2D(uVid, uSrc.xy + (0.5 + (u - 0.5) * (1.0 + uCa)) * uSrc.zw).r;
+    c.b = texture2D(uVid, uSrc.xy + (0.5 + (u - 0.5) * (1.0 - uCa)) * uSrc.zw).b;
+  }
   vec3 m = vec3(dot(uM0, c), dot(uM1, c), dot(uM2, c)) + uOff;
   c = vec3(texture2D(uLut, vec2(lut(m.r), 0.5)).r, texture2D(uLut, vec2(lut(m.g), 0.5)).g, texture2D(uLut, vec2(lut(m.b), 0.5)).b);
   vec2 px = floor(gl_FragCoord.xy);
@@ -46,6 +54,10 @@ void main() {
   c = clamp(c + n * uAmp * min(c, 1.0 - c), 0.0, 1.0);                               // overlay grain
   if (uHasVig > 0.5) c *= texture2D(uVig, v).rgb;                                     // multiply
   if (uHasLeak > 0.5) c = 1.0 - (1.0 - c) * (1.0 - texture2D(uLeak, v).rgb);          // screen
+  if (uHasStamp > 0.5) {                                                              // stamp: source-over
+    vec2 sp = uStXf.xy + v * uStXf.zw;
+    if (sp.x >= 0.0 && sp.y >= 0.0 && sp.x <= 1.0 && sp.y <= 1.0) { vec4 s = texture2D(uStamp, sp); c = mix(c, s.rgb, s.a); }
+  }
   gl_FragColor = vec4(c, 1.0);
 }`;
 
@@ -139,6 +151,21 @@ export class Preview {
     this.setData("f", st.filterId); this.setData("zoom", String(st.zoom || 1));
   }
 
+  // The stamp has the photo's size (the photo = the video frame, centre-cropped by the digital zoom; camera.js drawTo)
+  // but the viewfinder shows a cover-fit crop of it, which can cut the photo's left edge off. So the preview draws it
+  // at the left / bottom edge of what is visible: guests always see it; when the viewfinder shows the whole photo
+  // width it sits exactly where the saved photo has it. xf maps view uv -> stamp-canvas uv (identity here).
+  stampMap(W, H, st, sx, sy, sw, sh, vw, vh) {
+    const z = st.zoom || 1, k = W / sw; // viewfinder px per video px
+    const S = Math.min(vw, vh) / z * k, L = Math.max(vw, vh) / z * k;
+    const key = `${st.filterId}|${st.stamp || ""}|${W}x${H}|${Math.round(S)}x${Math.round(L)}|${stampFontsReady()}`;
+    if (key !== this.stampCanvasKey) {
+      this.stampCanvas = st.stamp ? stampLayer(st.filterId, st.stamp, W, H, S, L) : null;
+      this.stampCanvasKey = key; this.setData("stamp", this.stampCanvas ? st.stamp : "");
+    }
+    return { key, canvas: this.stampCanvas, xf: [0, 0, 1, 1] };
+  }
+
   // ---------------- WebGL ----------------
   initGL() {
     const c = this.canvas;
@@ -174,16 +201,16 @@ export class Preview {
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    const U = {}; for (const n of ["uVid", "uLut", "uVig", "uLeak", "uSrc", "uMirror", "uAmp", "uClump", "uHasVig", "uHasLeak", "uM0", "uM1", "uM2", "uOff", "uSeed"]) U[n] = gl.getUniformLocation(pr, n);
+    const U = {}; for (const n of ["uVid", "uLut", "uVig", "uLeak", "uSrc", "uMirror", "uAmp", "uClump", "uHasVig", "uHasLeak", "uM0", "uM1", "uM2", "uOff", "uSeed", "uStamp", "uStXf", "uCa", "uHasStamp"]) U[n] = gl.getUniformLocation(pr, n);
     const tex = (unit, filter) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); return t; };
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    this.T = { vid: tex(0, gl.LINEAR), lut: tex(1, gl.NEAREST), vig: tex(2, gl.LINEAR), leak: tex(3, gl.LINEAR) };
-    gl.uniform1i(U.uVid, 0); gl.uniform1i(U.uLut, 1); gl.uniform1i(U.uVig, 2); gl.uniform1i(U.uLeak, 3);
+    this.T = { vid: tex(0, gl.LINEAR), lut: tex(1, gl.NEAREST), vig: tex(2, gl.LINEAR), leak: tex(3, gl.LINEAR), stamp: tex(4, gl.LINEAR) };
+    gl.uniform1i(U.uVid, 0); gl.uniform1i(U.uLut, 1); gl.uniform1i(U.uVig, 2); gl.uniform1i(U.uLeak, 3); gl.uniform1i(U.uStamp, 4);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-    this.U = U; this.glFilter = ""; this.layerKey = ""; this.vidUp = false; this.newFrame = true; this.checked = false;
+    this.U = U; this.glFilter = ""; this.layerKey = ""; this.stampKey = ""; this.vidUp = false; this.newFrame = true; this.checked = false;
     const e = gl.getError(); if (e && e !== gl.CONTEXT_LOST_WEBGL) throw new Error("gl error " + e);
     return true;
   }
@@ -197,7 +224,7 @@ export class Preview {
     if (this.glFilter !== st.filterId) {   // filter: matrix, LUT texture, grain
       const P = glParams(st.filterId), M = P.M;
       gl.uniform3f(U.uM0, M[0], M[1], M[2]); gl.uniform3f(U.uM1, M[4], M[5], M[6]); gl.uniform3f(U.uM2, M[8], M[9], M[10]); gl.uniform3f(U.uOff, M[3], M[7], M[11]);
-      gl.uniform1f(U.uAmp, P.amp); gl.uniform1f(U.uClump, P.clump ? 1 : 0);
+      gl.uniform1f(U.uAmp, P.amp); gl.uniform1f(U.uClump, P.clump ? 1 : 0); gl.uniform1f(U.uCa, P.ca);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.T.lut);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, P.lut);
       this.glFilter = st.filterId;
@@ -221,6 +248,13 @@ export class Preview {
     }
     const [sx, sy, sw, sh, vw, vh] = this.srcRect(W, H, st.zoom);
     gl.uniform4f(U.uSrc, sx / vw, sy / vh, sw / vw, sh / vh);
+    const sm = this.stampMap(W, H, st, sx, sy, sw, sh, vw, vh);
+    if (sm.key !== this.stampKey) {
+      gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.T.stamp);
+      if (sm.canvas) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sm.canvas);
+      gl.uniform1f(U.uHasStamp, sm.canvas ? 1 : 0); this.stampKey = sm.key;
+    }
+    gl.uniform4f(U.uStXf, sm.xf[0], sm.xf[1], sm.xf[2], sm.xf[3]);
     gl.uniform1f(U.uMirror, st.mirror ? 1 : 0);
     gl.uniform2f(U.uSeed, Math.random() * 997, Math.random() * 991);   // animated grain
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -263,6 +297,11 @@ export class Preview {
     const key = `${st.filterId}|${W}x${H}|${st.leak ? JSON.stringify(st.leak) : ""}`;
     if (key !== this.layerKey) { this.layers = fxLayers(st.filterId, st.leak, W, H); this.layerKey = key; this.setData("layers", key); }
     drawLayers(g, this.layers, W, H);
+    const sm = this.stampMap(W, H, st, sx, sy, sw, sh, this.video.videoWidth, this.video.videoHeight);
+    if (sm.canvas) { // photo uv [0,1] -> view px
+      const [xo, yo, xs, ys] = sm.xf;
+      g.drawImage(sm.canvas, (-xo / xs) * W, (-yo / ys) * H, W / xs, H / ys);
+    }
     this.tick(t0, W, H, st);
     // keep >= ~20 fps: if a frame costs too much, lower the preview resolution (never below ~40%)
     if (this.frames > 8 && this.frames % 15 === 0) {

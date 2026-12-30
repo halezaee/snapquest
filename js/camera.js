@@ -1,6 +1,6 @@
 // Live camera (getUserMedia) + lens zoom + film filter bake + JPEG compression.
 // Fallback: native camera via <input type=file capture=environment> (still camera-only: stale files rejected).
-import { bake } from "./filters.js";
+import { bake, stampFonts } from "./filters.js";
 const FULL_EDGE = 1600, THUMB_EDGE = 480;
 const SIZE = { width: { ideal: 1920 }, height: { ideal: 1440 } };
 const K_MAIN = "sq-cam-main", K_UW = "sq-cam-uw", K_UWL = "sq-cam-uwlist", K_ZOOM = "sq-cam-zoom";
@@ -172,12 +172,12 @@ export class Camera {
     try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput").length > 1; } catch { return false; }
   }
   stop() { this.stream?.getTracks().forEach((t) => t.stop()); this.stream = null; }
-  async capture(filterId, leak) {
+  async capture(filterId, leak, stamp) {
     const v = this.video;
     if (!v.videoWidth) throw new Error("not_ready");
     // a lens that was just opened can send black frames for a moment (some Android ultra-wides)
     for (let i = 0; i < 4 && Date.now() - this.switchedAt < 2500 && isBlack(v); i++) await new Promise((r) => setTimeout(r, 300));
-    return await compress(v, v.videoWidth, v.videoHeight, this.facing === "user", this.digital, filterId, leak);
+    return await compress(v, v.videoWidth, v.videoHeight, this.facing === "user", this.digital, filterId, leak, stamp);
   }
 }
 function isBlack(v) {
@@ -202,16 +202,17 @@ function drawTo(src, sw, sh, edge, mirror, zoom = 1) {
 }
 const toBlob = (c, q) => new Promise((r, j) => c.toBlob((b) => (b ? r(b) : j(new Error("encode"))), "image/jpeg", q));
 
-export async function compress(src, sw, sh, mirror = false, zoom = 1, filterId = null, leak = null) {
+export async function compress(src, sw, sh, mirror = false, zoom = 1, filterId = null, leak = null, stamp = null) {
+  if (filterId && stamp) await stampFonts(); // never bake the event-name stamp in a fallback font if the real one can load
   const big = drawTo(src, sw, sh, FULL_EDGE, mirror, zoom);
-  if (filterId) bake(big, filterId, leak);
+  if (filterId) bake(big, filterId, leak, stamp);
   const full = await toBlob(big, 0.86);
   const thumb = await toBlob(drawTo(big, big.width, big.height, THUMB_EDGE, false), 0.72);
   return { full, thumb };
 }
 
 // Native camera fallback. Returns compressed blobs, or throws "not_fresh" for old (gallery) files.
-export async function fromFile(file, filterId = null, leak = null) {
+export async function fromFile(file, filterId = null, leak = null, stamp = null) {
   if (!file || !/^image\//.test(file.type || "image/")) throw new Error("bad_file");
   const age = Date.now() - (file.lastModified || 0);
   if (!(age >= -60e3 && age < 3 * 60e3)) throw new Error("not_fresh");
@@ -219,7 +220,7 @@ export async function fromFile(file, filterId = null, leak = null) {
   try {
     const img = new Image(); img.decoding = "async"; img.src = url;
     await img.decode();
-    return await compress(img, img.naturalWidth, img.naturalHeight, false, 1, filterId, leak);
+    return await compress(img, img.naturalWidth, img.naturalHeight, false, 1, filterId, leak, stamp);
   } finally { URL.revokeObjectURL(url); }
 }
 

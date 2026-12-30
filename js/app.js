@@ -2,7 +2,7 @@ import { t, getLang, setLang, fmtDateTime, fmtTime, fmtDate } from "./i18n.js";
 import { applyTheme, art } from "./theme.js";
 import { sb, call, currentUser, displayName, toEmail, guestToken, setGuestToken, clearGuestToken } from "./api.js";
 import { Camera, fromFile, isTouch, click } from "./camera.js";
-import { FILTERS, DEFAULT_FILTER, newLeak } from "./filters.js";
+import { FILTERS, DEFAULT_FILTER, newLeak, loadStampFonts } from "./filters.js";
 import { Preview } from "./preview.js";
 import { enqueue, pending, flush } from "./queue.js";
 import { PUBLIC_BASE, SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
@@ -633,7 +633,8 @@ async function viewCamera(code) {
   // ---- film filters: live WebGL preview (same look as the baked photo; 2D canvas / raw video fallbacks) + icon buttons ----
   let filterId = localStorage.getItem("sq-cam-filter"); if (!FILTERS.some((f) => f.id === filterId)) filterId = DEFAULT_FILTER;
   let leak = newLeak();
-  const preview = new Preview($("#vid"), $("#pv"), $(".viewfinder"), () => ({ filterId, leak, zoom: cam.digital || 1, mirror: cam.facing === "user" }));
+  const preview = new Preview($("#vid"), $("#pv"), $(".viewfinder"), () => ({ filterId, leak, zoom: cam.digital || 1, mirror: cam.facing === "user", stamp: st.event.name }));
+  loadStampFonts().catch(() => {}); // the event-name stamp fonts (cached by the service worker)
   const setFilter = (id) => {
     filterId = id;
     try { localStorage.setItem("sq-cam-filter", id); } catch {}
@@ -704,7 +705,7 @@ async function viewCamera(code) {
     try {
       if (flashOn && cam.hasTorch) { await cam.setTorch(true); await new Promise((r) => setTimeout(r, 350)); }
       preview.stop(); // free the main thread + GPU for the bake (the viewfinder holds the last frame, like a shutter)
-      let blobs; try { blobs = await cam.capture(filterId, leak); } finally { preview.start(); }
+      let blobs; try { blobs = await cam.capture(filterId, leak, st.event.name); } finally { preview.start(); }
       if (flashOn) cam.setTorch(false);
       nextLeak();
       click(); const fx = $("#fx"); fx.classList.remove("go"); void fx.offsetWidth; fx.classList.add("go");
@@ -715,7 +716,7 @@ async function viewCamera(code) {
   $("#native").addEventListener("change", async (e) => {
     const f = e.target.files?.[0]; e.target.value = "";
     if (!f || left <= 0) return;
-    try { click(); await took(await fromFile(f, filterId, leak)); nextLeak(); } catch (err) { toast(errMsg(err.message), true, 4000); }
+    try { click(); await took(await fromFile(f, filterId, leak, st.event.name)); nextLeak(); } catch (err) { toast(errMsg(err.message), true, 4000); }
   });
 
   const online = () => doFlush();

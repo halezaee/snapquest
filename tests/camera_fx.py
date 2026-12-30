@@ -1,4 +1,4 @@
-"""SnapQuest camera test (v1.0.8): WebGL live preview (2D canvas + raw fallbacks) + film filters (preview vs baked JPEG), lens zoom, no page zoom.
+"""SnapQuest camera test (v1.0.10: fitted Dazz / Kodak-style Vivid looks + event-name stamp; v1.0.8): WebGL live preview (2D canvas + raw fallbacks) + film filters (preview vs baked JPEG), lens zoom, no page zoom.
 Headless Chromium (default) or WebKit (ENGINE=webkit, closest to iOS Safari) with a fake camera, mocked API + storage.
 
   python3 camera_fx.py            -> screenshots in ../../screenshots/v108-<engine>/, report.json there
@@ -13,7 +13,7 @@ from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.dirname(HERE)
 ENGINE = os.environ.get("ENGINE", "chromium"); PART = os.environ.get("FX_PART", "all")
-OUT = os.path.join(APP, "..", "screenshots", "v108-" + ENGINE); os.makedirs(OUT, exist_ok=True)
+OUT = os.path.join(APP, "..", "screenshots", "v110-" + ENGINE); os.makedirs(OUT, exist_ok=True)
 GLFPS = 20  # headless = software GL (SwiftShader / WebKit software compositing): the compositor, not our code, caps rAF here
 PORT = int(os.environ.get("FX_PORT", "8131")); BASE = f"http://localhost:{PORT}/"
 SB = "https://luyyfrhhjiczvugkjblq.supabase.co"; API = SB + "/functions/v1/api"
@@ -141,6 +141,11 @@ def open_cam(page, lens="fake", keep=False):
     page.wait_for_timeout(900)
 
 # ---------- image stats ----------
+def lab_chroma(a):  # mean CIELAB chroma (sRGB, D65)
+    c = a / 255.0; c = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    X = c @ np.array([0.4124, 0.3576, 0.1805]) / 0.95047; Y = c @ np.array([0.2126, 0.7152, 0.0722]); Z = c @ np.array([0.0193, 0.1192, 0.9505]) / 1.08883
+    f = lambda t: np.where(t > 0.008856, np.cbrt(t), 7.787 * t + 16 / 116)
+    A = 500 * (f(X) - f(Y)); B = 200 * (f(Y) - f(Z)); return float(np.hypot(A, B).mean())
 def stats(img):
     a = np.asarray(img.convert("RGB")).astype(np.float32); H, W, _ = a.shape
     r, g, b = a[..., 0], a[..., 1], a[..., 2]; lum = 0.299 * r + 0.587 * g + 0.114 * b
@@ -148,7 +153,7 @@ def stats(img):
     k = 3; pad = np.pad(lum, 1, mode="edge"); blur = sum(pad[i:i + H, j:j + W] for i in range(k) for j in range(k)) / 9
     cy, cx = H // 2, W // 2; ch, cw = H // 6, W // 6; e = max(4, min(H, W) // 12)
     corners = np.concatenate([lum[:e, :e].ravel(), lum[:e, -e:].ravel(), lum[-e:, :e].ravel(), lum[-e:, -e:].ravel()])
-    return dict(sat=float(((mx - mn) / 255).mean()), chroma=float((abs(r - g) + abs(g - b)).mean()), warm=float((r - b).mean()),
+    return dict(labC=lab_chroma(a), sat=float(((mx - mn) / 255).mean()), chroma=float((abs(r - g) + abs(g - b)).mean()), warm=float((r - b).mean()),
                 black=float(np.percentile(lum, 2)), white=float(np.percentile(lum, 99.5)), contrast=float(lum.std()),
                 grain=float(np.abs(lum - blur).mean()), vig=float(corners.mean() / max(1, lum[cy - ch:cy + ch, cx - cw:cx + cw].mean())),
                 edgeR=float(max((r[:, :W // 6] - b[:, :W // 6]).mean(), (r[:, -W // 6:] - b[:, -W // 6:]).mean())), size=[W, H])
@@ -156,6 +161,16 @@ def vf_shot(page, path=None):
     box = page.locator(".viewfinder").bounding_box()
     clip = dict(x=box["x"] + 8, y=box["y"] + 8, width=box["width"] - 16, height=box["height"] * 0.62)
     png = page.screenshot(clip=clip)
+    if path: open(path, "wb").write(png)
+    return Image.open(io.BytesIO(png))
+
+def crop_like_vf(img, box):  # the part of a full photo that vf_shot sees: cover-fit centre crop to the viewfinder, top 62%
+    W, H = img.size; a = box["width"] / box["height"]
+    cw, ch = (H * a, H) if W / H > a else (W, W / a); x0, y0 = (W - cw) / 2, (H - ch) / 2; s = cw / box["width"]
+    return img.crop((round(x0 + 8 * s), round(y0 + 8 * s), round(x0 + cw - 8 * s), round(y0 + ch * 0.62 + 8 * s)))
+
+def vf_shot_full(page, path=None):
+    box = page.locator("#pv").bounding_box(); png = page.screenshot(clip=box)
     if path: open(path, "wb").write(png)
     return Image.open(io.BytesIO(png))
 
@@ -207,12 +222,47 @@ EXACT_JS = r"""async (mirror) => { const F = await import('./js/filters.js'); co
   const vw = v.videoWidth, vh = v.videoHeight, s = Math.max(W / vw, H / vh) * zoom, sw = Math.min(vw, W / s), sh = Math.min(vh, H / s);
   g.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? W : 0, 0); g.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H); g.setTransform(1, 0, 0, 1, 0, 0);
   const im = g.getImageData(0, 0, W, H); F.shadePixels(im.data, W, H, f, () => 0); g.putImageData(im, 0, 0); F.drawLayers(g, F.fxLayers(f, leak, W, H), W, H);
+  const k = W / sw, sl = pv.dataset.stamp ? F.stampLayer(f, pv.dataset.stamp, W, H, Math.min(vw, vh) / zoom * k, Math.max(vw, vh) / zoom * k) : null; if (sl) g.drawImage(sl, 0, 0);
   const a = g.getImageData(0, 0, W, H).data, B = 8, d = []; let sum = 0;
   for (let by = 0; by + B <= H * 0.85; by += B) for (let bx = 0; bx + B <= W; bx += B) for (let ch = 0; ch < 3; ch++) {
     let sa = 0, sb = 0; for (let y = by; y < by + B; y++) for (let x = bx; x < bx + B; x++) { const i = (y * W + x) * 4 + ch; sa += a[i]; sb += b[i]; }
     const e = Math.abs(sa - sb) / (B * B); d.push(e); sum += e; }
   d.sort((x, y) => x - y); const q = (p) => Math.round(d[Math.floor(p * (d.length - 1))] * 100) / 100;
-  return { median: q(0.5), p95: q(0.95), max: q(1), mean: Math.round(sum / d.length * 100) / 100, size: [W, H], f, zoom, leak: !!leak }; }"""
+  return { median: q(0.5), p95: q(0.95), max: q(1), mean: Math.round(sum / d.length * 100) / 100, size: [W, H], f, zoom, leak: !!leak, stamp: !!sl }; }"""
+# v1.0.10 look + stamp unit checks, in the page (real filters.js): reference patches through shadePixels (grain off) -> mean dE76,
+# leak strength, stamp geometry (portrait / landscape), long names, emoji stripping, fonts.
+LOOK_JS = r"""async (patches) => { const F = await import('./js/filters.js'); const out = {};
+  const lab = (r, g, b) => { const l = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; const R = l(r), G = l(g), B = l(b);
+    const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    const X = f((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047), Y = f(0.2126 * R + 0.7152 * G + 0.0722 * B), Z = f((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
+    return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)]; };
+  const dE = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  for (const [fid, set] of [["dazz", "dazz"], ["vivid", "kodak"]]) {
+    const P = patches[set], d = new Uint8ClampedArray(P.length * 4); P.forEach(([b], i) => { d.set([Math.round(b[0]), Math.round(b[1]), Math.round(b[2]), 255], i * 4); });
+    const g = new Uint8ClampedArray(d); F.shadePixels(g, P.length, 1, fid, () => 0);
+    let n = 0, sr = 0, sb = 0, cr = 0, cg = 0;
+    P.forEach(([b, r, w], i) => { const L1 = lab(...r), L0 = lab(...b), L2 = lab(g[i * 4], g[i * 4 + 1], g[i * 4 + 2]); n += w; sr += dE(L0, L1) * w; sb += dE(L2, L1) * w; cr += Math.hypot(L1[1], L1[2]) * w; cg += Math.hypot(L2[1], L2[2]) * w; });
+    out[fid] = { dE_raw: +(sr / n).toFixed(2), dE_filter: +(sb / n).toFixed(2), chroma_ref: +(cr / n).toFixed(2), chroma_filter: +(cg / n).toFixed(2) };
+  }
+  const lp = { side: 0, y: 0.4, ang: -0.6, str: 0.25, r: 1, hot: 0.5 }, mx = (k) => { const c = document.createElement('canvas'); c.width = 200; c.height = 150; F.drawLeak(c.getContext('2d'), 200, 150, lp, k);
+    const d = c.getContext('2d').getImageData(0, 0, 200, 150).data; let m = 0; for (let i = 0; i < d.length; i += 4) m = Math.max(m, d[i]); return m; };
+  out.leak = { full: mx(1), dazz: mx(F.FILTERS[0].leak), k: F.FILTERS[0].leak };
+  out.fonts = await F.stampFonts(6000); out.fontCheck = ['20px SQLcd', '20px SQHand', '900 20px SQDot'].map((x) => document.fonts.check(x));
+  const box = (fid, w, h, name) => { // bake twice (with / without stamp), the changed pixels = the stamp
+    const mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#556677'; x.fillRect(0, 0, w, h); return c; };
+    const a = mk(), b = mk(); const r = F.drawStamp(b.getContext('2d'), w, h, fid, name);
+    const da = a.getContext('2d').getImageData(0, 0, w, h).data, db = b.getContext('2d').getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1, n = 0, R = 0, G = 0, B = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 2] - db[i + 2]) > 60) { n++; R += db[i]; G += db[i + 1]; B += db[i + 2]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+    return { text: r && r.text, n, rgb: n ? [R / n, G / n, B / n].map(Math.round) : null, box: [x0 / w, y0 / h, x1 / w, y1 / h].map((v) => +v.toFixed(3)), len: r && r.len, L: Math.max(w, h) };
+  };
+  out.stamp = {};
+  for (const fid of ['dazz', 'vivid', 'bw']) out.stamp[fid] = { portrait: box(fid, 1200, 1600, 'Majlis Ujian Kamera'), landscape: box(fid, 1600, 1200, 'Majlis Ujian Kamera'),
+    long: box(fid, 1200, 1600, 'Majlis Perkahwinan Ahmad Zulkifli & Siti Nurhaliza binti Abdullah, Kampung Piasau Kota Belud 2026'),
+    longLand: box(fid, 1600, 1200, 'Majlis Perkahwinan Ahmad Zulkifli & Siti Nurhaliza binti Abdullah, Kampung Piasau Kota Belud 2026') };
+  out.text = { lcd: F.stampText('🎉 Hari Jadi Ñoño 🎂❤️‍🔥 🇲🇾', 'lcd'), dots: F.stampText('🎉 Hari Jadi Ñoño 🎂', 'dots'), hand: F.stampText('🎉 Hari Jadi Ñoño 🎂', 'hand'), onlyEmoji: F.stampText('🎉🎂') };
+  out.emptyStamp = F.drawStamp(document.createElement('canvas').getContext('2d'), 100, 100, 'dazz', '🎉🎂');
+  return out; }"""
 FPS_JS = """(ms) => new Promise((res) => { const pv = () => document.querySelector('#pv'); const f0 = (pv()._pv || {}).frames || 0; let raf = 0;
   const t0 = performance.now(); const tick = () => { raf++; if (performance.now() - t0 < ms) requestAnimationFrame(tick);
     else { const s = (performance.now() - t0) / 1000; res({ fps: Math.round(((pv()._pv || {}).frames - f0) / s * 10) / 10, raf: Math.round(raf / s * 10) / 10,
@@ -292,11 +342,11 @@ def main():
             for fid in ["dazz", "vivid", "bw"]:
                 p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(400)
                 ex = p.evaluate(EXACT_JS, False); REPORT.setdefault("gl_vs_cpu", {})[fid + "-1x"] = ex
-                ok(f"WebGL {fid} 1x = CPU pipeline on the same frame (8x8 block means, grain off in reference)", ex["median"] < 2.5 and ex["p95"] < 8, ex)
+                ok(f"WebGL {fid} 1x = CPU pipeline on the same frame incl. stamp (8x8 block means, grain off in reference)", ex["median"] < 2.5 and ex["p95"] < 8, ex)
             ok("viewport blocks page zoom", "user-scalable=no" in p.get_attribute("meta[name=viewport]", "content") and "maximum-scale=1" in p.get_attribute("meta[name=viewport]", "content"))
             base_bake = stats(baseline(p)); base_prev = stats(preview_plain(p))
             REPORT["baseline"] = dict(bake=base_bake, preview=base_prev)
-            bakes, prevs = {}, {}
+            bakes, prevs, bakes_vf = {}, {}, {}; vbox = p.locator(".viewfinder").bounding_box(); base_bake_vf = stats(crop_like_vf(baseline(p), vbox))
             for fid in ["dazz", "vivid", "bw"]:
                 p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(1200)
                 ok(f"{fid}: selected button has the ring (aria-checked)", p.get_attribute(f".fbtn[data-f={fid}]", "aria-checked") == "true")
@@ -304,17 +354,17 @@ def main():
                 prevs[fid] = stats(vf_shot(p))
                 full, thumb = shoot(p)
                 ok(f"{fid}: photo uploaded (full + thumb JPEG)", full is not None and thumb is not None)
-                if full: full.save(os.path.join(OUT, f"baked-{fid}.jpg")); bakes[fid] = stats(full)
+                if full: full.save(os.path.join(OUT, f"baked-{fid}.jpg")); bakes[fid] = stats(full); bakes_vf[fid] = stats(crop_like_vf(full, vbox))
                 ok(f"{fid}: filter name sent with the shot", SHOTS and SHOTS[-1].get("filter") == fid, SHOTS[-1].get("filter") if SHOTS else None)
             REPORT["preview"] = prevs; REPORT["bake"] = bakes
-            for dom, S, B in (("preview", prevs, base_prev), ("baked", bakes, base_bake)):
+            for dom, S, B in (("preview", prevs, base_prev), ("baked", bakes, base_bake), ("baked (viewfinder region)", bakes_vf, base_bake_vf)):
                 if len(S) < 3: continue
                 ok(f"{dom}: B&W has no colour", S["bw"]["chroma"] < 4, round(S["bw"]["chroma"], 2))
-                ok(f"{dom}: Vivid more saturated than original and Dazz", S["vivid"]["sat"] > B["sat"] * 1.15 and S["vivid"]["sat"] > S["dazz"]["sat"], (round(B["sat"], 3), round(S["dazz"]["sat"], 3), round(S["vivid"]["sat"], 3)))
-                ok(f"{dom}: Dazz lifted blacks (faded)", S["dazz"]["black"] > B["black"] + 6, (round(B["black"], 1), round(S["dazz"]["black"], 1)))
-                ok(f"{dom}: Dazz warmer than original", S["dazz"]["warm"] > B["warm"] + 8, (round(B["warm"], 1), round(S["dazz"]["warm"], 1)))
-                ok(f"{dom}: Dazz vignette (corners darker)", S["dazz"]["vig"] < B["vig"] - 0.03 or S["dazz"]["edgeR"] > B["edgeR"] + 15, (round(B["vig"], 3), round(S["dazz"]["vig"], 3)))
-                ok(f"{dom}: Dazz light leak (red/orange edge)", S["dazz"]["edgeR"] > B["edgeR"] + 10, (round(B["edgeR"], 1), round(S["dazz"]["edgeR"], 1)))
+                if dom == "baked (viewfinder region)": continue  # only used by the preview == bake direction checks below
+                if dom == "baked": ok(f"{dom}: Vivid more colourful (CIELAB chroma) than original and Dazz", S["vivid"]["labC"] > B["labC"] * 1.15 and S["vivid"]["labC"] > S["dazz"]["labC"], (round(B["labC"], 2), round(S["dazz"]["labC"], 2), round(S["vivid"]["labC"], 2)))
+                ok(f"{dom}: Vivid faded film blacks/whites (lifted blacks, soft whites)", S["vivid"]["black"] > B["black"] + 4 and S["vivid"]["white"] < B["white"] - 10, (round(B["black"], 1), round(S["vivid"]["black"], 1), round(B["white"], 1), round(S["vivid"]["white"], 1)))
+                ok(f"{dom}: Dazz blacks never crushed (floor of the fitted curve)", S["dazz"]["black"] >= min(B["black"], 12), (round(B["black"], 1), round(S["dazz"]["black"], 1)))
+                ok(f"{dom}: Dazz mild vignette (corners a bit darker)", S["dazz"]["vig"] < B["vig"] - 0.005, (round(B["vig"], 3), round(S["dazz"]["vig"], 3)))
                 ok(f"{dom}: grain added (Dazz ~> B&W > Vivid >= original)", S["dazz"]["grain"] > S["bw"]["grain"] * (0.75 if dom == "preview" else 0.9) and S["dazz"]["grain"] > B["grain"] * 1.05 and S["vivid"]["grain"] >= B["grain"] * 0.95,
                    {k: round(v["grain"], 2) for k, v in S.items()} | {"orig": round(B["grain"], 2)})
                 ok(f"{dom}: B&W deeper contrast than original", S["bw"]["contrast"] > B["contrast"] * 1.12 and S["bw"]["black"] <= B["black"] + 1, (round(B["contrast"], 1), round(S["bw"]["contrast"], 1)))
@@ -323,8 +373,35 @@ def main():
                 for fid in bakes:
                     d_sat_b = bakes[fid]["sat"] - base_bake["sat"]; d_sat_p = prevs[fid]["sat"] - base_prev["sat"]
                     d_w_b = bakes[fid]["warm"] - base_bake["warm"]; d_w_p = prevs[fid]["warm"] - base_prev["warm"]
-                    ok(f"{fid}: preview look matches the baked photo (saturation/warmth shift same direction)", np.sign(round(d_sat_b, 2)) == np.sign(round(d_sat_p, 2)) and np.sign(round(d_w_b)) == np.sign(round(d_w_p)),
-                       dict(sat=(round(d_sat_p, 3), round(d_sat_b, 3)), warm=(round(d_w_p, 1), round(d_w_b, 1))))
+                    d_c_b = bakes_vf[fid]["labC"] - base_bake_vf["labC"]; d_c_p = prevs[fid]["labC"] - base_prev["labC"]
+                    d_w_b = bakes_vf[fid]["warm"] - base_bake_vf["warm"]
+                    same = lambda a, b, tol: (np.sign(a) == np.sign(b)) or (abs(a) < tol and abs(b) < tol)
+                    ok(f"{fid}: preview look matches the baked photo (chroma/warmth shift same direction)", same(d_c_b, d_c_p, 1.0) and same(d_w_b, d_w_p, 5.0),
+                       dict(chroma=(round(d_c_p, 2), round(d_c_b, 2)), warm=(round(d_w_p, 1), round(d_w_b, 1))))
+            # stamp: in the baked photo (bottom-left, orange) for every filter, and in the preview
+            for fid in bakes:
+                a = np.asarray(Image.open(os.path.join(OUT, f"baked-{fid}.jpg")).convert("RGB")).astype(int); h_, w_ = a.shape[:2]
+                org = (a[..., 0] > 190) & (a[..., 1] > 90) & (a[..., 1] < 215) & (a[..., 2] < 150) & (a[..., 0] - a[..., 2] > 90)
+                L_, R_ = org[int(h_ * 0.35):int(h_ * 0.95), :int(w_ * 0.12)].sum(), org[int(h_ * 0.35):int(h_ * 0.95), -int(w_ * 0.12):].sum()
+                ok(f"{fid}: baked photo has the orange event-name stamp at the bottom-left", L_ > 150 and L_ > 4 * R_ + 20, (int(L_), int(R_)))
+            look = p.evaluate(LOOK_JS, json.load(open(os.path.join(HERE, "dazz_ref_patches.json")))); REPORT["look"] = look
+            ok("Dazz reproduces the Dazz Cam reference patches (mean dE76 < 3.5, was ~15 in v1.0.9)", look["dazz"]["dE_filter"] < 3.5 and look["dazz"]["dE_filter"] < look["dazz"]["dE_raw"] * 0.7, look["dazz"])
+            ok("Vivid = Kodak Grain look, more colourful than the reference (dE76 < 6, chroma > reference)", look["vivid"]["dE_filter"] < 6 and look["vivid"]["chroma_filter"] > look["vivid"]["chroma_ref"] * 1.1, look["vivid"])
+            ok("Dazz light leak kept but ~80% weaker", 0.12 < look["leak"]["dazz"] / max(1, look["leak"]["full"]) < 0.28, look["leak"])
+            ok("stamp fonts loaded before baking (DSEG14 / Permanent Marker / Nunito 900)", look["fonts"] and all(look["fontCheck"]), (look["fonts"], look["fontCheck"]))
+            for fid, S in look["stamp"].items():
+                for kind, b in S.items():
+                    x0, y0, x1, y1 = b["box"]; land = kind.lower().endswith("land") or kind == "landscape"
+                    ok(f"stamp {fid} {kind}: orange, along the left edge, bottom part, vertical", b["n"] > 200 and b["rgb"][0] > 170 and b["rgb"][0] - b["rgb"][2] > 70 and x1 < 0.12 * (1 if not land else 0.75) + 0.001 and x0 > 0.01 and y1 > 0.75 and y1 < 0.95 and (y1 - y0) * (1200 if land else 1600) > 2.5 * (x1 - x0) * (1600 if land else 1200), b)
+                    if kind.startswith("long"):
+                        ok(f"stamp {fid} {kind}: long name shrunk/cut to <= 45% of the long edge", b["text"].endswith("..") and b["len"] <= 0.45 * b["L"] + 1 and (y1 - y0) * (1200 if land else 1600) <= 0.46 * b["L"], (b["text"], b["len"]))
+            ok("stamp text: emoji stripped, LCD upper-case without accents, dots upper-case, hand keeps case", look["text"] == {"lcd": "HARI JADI NONO", "dots": "HARI JADI ÑOÑO", "hand": "Hari Jadi Ñoño", "onlyEmoji": ""} and look["emptyStamp"] is None, look["text"])
+            p.click(".fbtn[data-f=vivid]"); p.wait_for_timeout(600)
+            ok("preview carries the event-name stamp (stamp layer built)", p.evaluate("() => document.querySelector('#pv').dataset.stamp") == "Majlis Ujian Kamera")
+            vs = np.asarray(vf_shot_full(p, os.path.join(OUT, "pv-stamp-vivid.png")).convert("RGB")).astype(int); h_, w_ = vs.shape[:2]
+            org = (vs[..., 0] > 190) & (vs[..., 1] > 90) & (vs[..., 1] < 215) & (vs[..., 2] < 150) & (vs[..., 0] - vs[..., 2] > 90)
+            L_, R_ = org[int(h_ * 0.3):int(h_ * 0.95), :int(w_ * 0.15)].sum(), org[int(h_ * 0.3):int(h_ * 0.95), -int(w_ * 0.15):].sum()
+            ok("preview shows the stamp at the visible bottom-left of the viewfinder", L_ > 80 and L_ > 4 * R_ + 20, (int(L_), int(R_)))
             # light leak differs per shot
             p.click(".fbtn[data-f=dazz]"); p.wait_for_timeout(300)
             l1 = p.evaluate("() => document.querySelector('#pv').dataset.layers"); shoot(p); p.wait_for_timeout(300); l2 = p.evaluate("() => document.querySelector('#pv').dataset.layers")
