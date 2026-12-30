@@ -83,15 +83,17 @@ function publicEvent(e: any, used: number) {
     cameras: e.cameras, cameras_used: used, cameras_left: Math.max(0, e.cameras - used),
     shots: e.shots, reveal: e.reveal, theme: THEMES.includes(e.theme) ? e.theme : DEFAULT_THEME, stamp_bg: e.stamp_bg ?? STAMP_BG, stamp_fg: e.stamp_fg ?? STAMP_FG, ended: s.ended, reveal_at: s.revealAt, developed: s.developed,
     purge_at: s.purgeAt, purged: s.purged, purged_at: e.photos_purged_at ?? null,
+    shared_album: e.shared_album !== false, // v1.0.21+: host master switch for "Album bersama" (default on)
   };
 }
 
-async function signMany(paths: string[]) {
+const ALBUM_URL_TTL = 1800; // shared-album URLs: 30 min (a guest who stops sharing drops out of the list at once; issued links expire soon after)
+async function signMany(paths: string[], ttl = URL_TTL) {
   const out: Record<string, string> = {};
   for (let i = 0; i < paths.length; i += 500) {
     const chunk = paths.slice(i, i + 500);
     if (!chunk.length) continue;
-    const { data, error } = await sb.storage.from(BUCKET).createSignedUrls(chunk, URL_TTL);
+    const { data, error } = await sb.storage.from(BUCKET).createSignedUrls(chunk, ttl);
     if (error) throw error;
     for (const d of data ?? []) if (d.signedUrl && d.path) out[d.path] = d.signedUrl;
   }
@@ -118,7 +120,7 @@ async function guestFromToken(gt: unknown) {
   const t = String(gt ?? "");
   if (t.length < 20 || t.length > 100) fail(401, "guest_session_invalid");
   const [g] = await sql`
-    select g.*, e.code, e.name as event_name, e.event_date, e.ends_at, e.closed_at, e.cameras, e.shots, e.reveal, e.theme, e.stamp_bg, e.stamp_fg, e.photos_purged_at, e.id as eid
+    select g.*, e.code, e.name as event_name, e.event_date, e.ends_at, e.closed_at, e.cameras, e.shots, e.reveal, e.theme, e.stamp_bg, e.stamp_fg, e.photos_purged_at, e.shared_album, e.id as eid
     from eventcam.guest_sessions s join eventcam.guests g on g.id = s.guest_id join eventcam.events e on e.id = g.event_id
     where s.token_hash = ${await sha(t)}`;
   if (!g) fail(401, "guest_session_invalid");
@@ -133,7 +135,7 @@ async function newGuestSession(guestId: string) {
 
 async function guestView(g: any) {
   const e = { code: g.code, name: g.event_name, event_date: g.event_date, ends_at: g.ends_at, closed_at: g.closed_at,
-    cameras: g.cameras, shots: g.shots, reveal: g.reveal, theme: g.theme, stamp_bg: g.stamp_bg, stamp_fg: g.stamp_fg, photos_purged_at: g.photos_purged_at };
+    cameras: g.cameras, shots: g.shots, reveal: g.reveal, theme: g.theme, stamp_bg: g.stamp_bg, stamp_fg: g.stamp_fg, photos_purged_at: g.photos_purged_at, shared_album: g.shared_album };
   const [{ used }] = await sql`select count(*)::int used from eventcam.guests where event_id = ${g.eid}`;
   const ev = publicEvent(e, used);
   const photos = await sql`select id, seq, status, path, thumb_path, taken_at, filter, bytes from eventcam.photos where guest_id = ${g.id} order by seq`;
@@ -141,7 +143,8 @@ async function guestView(g: any) {
   if (ev.developed) urls = await signMany(photos.filter((p: any) => p.status === "done").flatMap((p: any) => [p.path, p.thumb_path]));
   return {
     event: ev,
-    guest: { name: g.name, recovery_code: g.recovery_code, shots_used: g.shots_used, shots_left: Math.max(0, g.shots - g.shots_used) },
+    guest: { name: g.name, recovery_code: g.recovery_code, shots_used: g.shots_used, shots_left: Math.max(0, g.shots - g.shots_used),
+      share_mode: g.share_mode === "event" ? "event" : "host", share_chosen: !!g.share_chosen_at },
     photos: photos.map((p: any) => ({
       id: p.id, seq: p.seq, status: p.status, taken_at: p.taken_at, filter: p.filter, bytes: p.bytes ?? null,
       url: ev.developed && p.status === "done" ? urls[p.path] ?? null : null,
@@ -250,6 +253,45 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     return { ok: true };
   },
 
+  // ---- v1.0.21+: shared album ----
+  // The guest picks who sees their photos: "host" (default) or "event" (fellow guests). Takes effect at once:
+  // guest_album reads share_mode live on every call.
+  async guest_share(b) {
+    const g = await guestFromToken(b.gt);
+    await rateLimit(`share:${g.id}`, 30, 600);
+    const mode = b.mode === "event" ? "event" : b.mode === "host" ? "host" : fail(400, "bad_mode");
+    if (mode === "event" && g.shared_album === false) fail(409, "album_off");
+    await sql`update eventcam.guests set share_mode = ${mode}, share_chosen_at = now() where id = ${g.id}`;
+    return { share_mode: mode, share_chosen: true };
+  },
+
+  // Photos of every guest of THIS event who chose "event", grouped by photographer, newest first.
+  // Only for a valid guest token of the event; nothing while the host has the album off, before the event's
+  // reveal (same rule as the guest's own roll) or after the auto-delete. No guest ids, recovery codes or paths leave here.
+  async guest_album(b) {
+    const g = await guestFromToken(b.gt);
+    await rateLimit(`album:${g.id}`, 60, 60);
+    const s = eventState({ ends_at: g.ends_at, closed_at: g.closed_at, reveal: g.reveal, photos_purged_at: g.photos_purged_at });
+    const base = { enabled: g.shared_album !== false, developed: s.developed, reveal_at: s.revealAt, purged: s.purged,
+      share_mode: g.share_mode === "event" ? "event" : "host", photographers: [] as unknown[], total: 0 };
+    if (!base.enabled || !s.developed || s.purged) return base;
+    const rows = await sql`
+      select p.id, p.seq, p.taken_at, p.bytes, p.path, p.thumb_path, p.guest_id, gu.name
+      from eventcam.photos p join eventcam.guests gu on gu.id = p.guest_id
+      where p.event_id = ${g.eid} and p.status = 'done' and gu.event_id = ${g.eid} and gu.share_mode = 'event'
+      order by p.taken_at desc nulls last, p.seq desc limit 3000`;
+    const urls = await signMany(rows.flatMap((p: any) => [p.path, p.thumb_path]), ALBUM_URL_TTL);
+    const groups = new Map<string, any>();
+    for (const p of rows) {
+      let gr = groups.get(p.guest_id);
+      if (!gr) { gr = { key: "p" + (groups.size + 1), name: p.name, mine: p.guest_id === g.id, photos: [] }; groups.set(p.guest_id, gr); }
+      gr.photos.push({ id: p.id, seq: p.seq, taken_at: p.taken_at, bytes: p.bytes ?? null,
+        url: urls[p.path] ?? null, thumb: urls[p.thumb_path] ?? urls[p.path] ?? null });
+    }
+    base.photographers = [...groups.values()]; base.total = rows.length;
+    return base;
+  },
+
   // ---- host (Supabase Auth JWT) ----
   async my_events(_b, req) {
     const u = await hostUser(req);
@@ -281,10 +323,11 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     const reveal = b.reveal === "instant" ? "instant" : "after";
     const theme = themeVal(b.theme) ?? DEFAULT_THEME;
     const stampBg = stampColor(b.stamp_bg) ?? null, stampFg = stampColor(b.stamp_fg) ?? null;
+    const sharedAlbum = b.shared_album === undefined ? true : !!b.shared_album;
     for (let i = 0; i < 6; i++) {
       const code = randCode(6);
-      const [e] = await sql`insert into eventcam.events(code, owner_id, name, event_date, ends_at, cameras, shots, reveal, theme, stamp_bg, stamp_fg)
-        values (${code}, ${u.id}, ${name}, ${date}, ${endsAt.toISOString()}, ${cameras}, ${shots}, ${reveal}, ${theme}, ${stampBg}, ${stampFg})
+      const [e] = await sql`insert into eventcam.events(code, owner_id, name, event_date, ends_at, cameras, shots, reveal, theme, stamp_bg, stamp_fg, shared_album)
+        values (${code}, ${u.id}, ${name}, ${date}, ${endsAt.toISOString()}, ${cameras}, ${shots}, ${reveal}, ${theme}, ${stampBg}, ${stampFg}, ${sharedAlbum})
         on conflict (code) do nothing returning *`;
       if (e) return { event: publicEvent(e, 0) };
     }
@@ -294,7 +337,7 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
   async host_event(b, req) {
     const u = await hostUser(req);
     const e = await ownedEvent(u.id, b.code);
-    const guests = await sql`select id, name, shots_used, created_at from eventcam.guests where event_id = ${e.id} order by created_at`;
+    const guests = await sql`select id, name, shots_used, share_mode, created_at from eventcam.guests where event_id = ${e.id} order by created_at`;
     const photos = await sql`select id, guest_id, seq, path, thumb_path, taken_at, bytes, filter from eventcam.photos
                              where event_id = ${e.id} and status = 'done' order by guest_id, seq`;
     const urls = await signMany(photos.flatMap((p: any) => [p.path, p.thumb_path]));
@@ -303,7 +346,7 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
       event: publicEvent(e, guests.length),
       stats: { shots_taken: guests.reduce((s: number, g: any) => s + g.shots_used, 0), photos: photos.length, bytes: total },
       guests: guests.map((g: any) => ({
-        id: g.id, name: g.name, shots_used: g.shots_used,
+        id: g.id, name: g.name, shots_used: g.shots_used, share_mode: g.share_mode === "event" ? "event" : "host",
         photos: photos.filter((p: any) => p.guest_id === g.id).map((p: any) => ({
           id: p.id, seq: p.seq, taken_at: p.taken_at, filter: p.filter, url: urls[p.path] ?? null, thumb: urls[p.thumb_path] ?? urls[p.path] ?? null,
         })),
@@ -335,6 +378,7 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     if (sBg) await sql`update eventcam.events set stamp_bg = ${sBg} where id = ${e.id}`;
     if (sFg) await sql`update eventcam.events set stamp_fg = ${sFg} where id = ${e.id}`;
     if (th) await sql`update eventcam.events set theme = ${th} where id = ${e.id}`;
+    if (typeof b.shared_album === "boolean") await sql`update eventcam.events set shared_album = ${b.shared_album} where id = ${e.id}`;
     if (b.name) {
       const n = clean(b.name, 80);
       if (n) await sql`update eventcam.events set name = ${n} where id = ${e.id}`;

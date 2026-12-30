@@ -428,3 +428,25 @@ html, body, button, a, label, input, select, textarea, [role=button], [role=radi
 .ev-purge.gone { background: var(--card-2); color: var(--ink-soft); }
 .purged-card .purged-ic { width: 96px; margin: 4px auto 8px; opacity: .55; filter: grayscale(1); }
 .purged-card h2 { margin: 8px 0 6px; }
+
+/* ---------- v1.0.21+: shared album ---------- */
+.seg.col { flex-direction: column; }
+.seg.col span { text-align: left; padding: 12px 14px; }
+.seg.col span small { font-size: 13px; line-height: 1.3; margin-top: 3px; }
+.share-card h1 { margin-bottom: 14px; }
+.share-set h3 { margin-top: 0; }
+.share-set .hint:empty { display: none; }
+.roll-tabs { margin-bottom: 14px; }
+.album-check { align-items: flex-start; margin-top: 14px; }
+.album-check input { margin-top: 2px; }
+.album-check span { font-size: 16px; }
+.album-check span b { display: block; font-size: 16px; font-weight: 900; line-height: 1.25; }
+.album-check span small { display: block; font-size: 13px; color: var(--ink-soft); line-height: 1.35; margin-top: 2px; }
+.album-load { padding: 18px 0; }
+.album-mine { margin: 0 0 12px; }
+.album-sec .save-from { margin-top: 10px; max-width: 100%; white-space: normal; display: inline-flex; align-items: center; gap: 6px; }
+.album-sec .save-from svg { width: 16px; height: 16px; flex: 0 0 auto; }
+.album-sec .sf-st { color: var(--ink-soft); margin: 6px 0 0; }
+.album-sec .sf-st:empty { display: none; }
+.shared-badge { display: inline-block; vertical-align: middle; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: .04em; line-height: 1.2;
+  padding: 2px 8px; margin-left: 4px; border-radius: var(--radius-pill); background: var(--ok); color: #fff; white-space: nowrap; }

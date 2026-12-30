@@ -159,3 +159,12 @@ revoke all on function eventcam.trigger_purge() from public, anon, authenticated
 
 -- hourly at :07 (idempotent: cron.schedule with the same name updates the job)
 select cron.schedule('snapquest-purge-photos', '7 * * * *', 'select eventcam.trigger_purge()');
+
+-- v1.0.21/22: shared album. Each guest chooses who sees their photos: 'host' (default, private) or 'event' (fellow guests
+-- of the same event, in "Album bersama"). The host can switch the whole feature off per event (shared_album, default on).
+alter table eventcam.events add column if not exists shared_album boolean not null default true;
+alter table eventcam.guests add column if not exists share_mode text not null default 'host';
+alter table eventcam.guests drop constraint if exists guests_share_mode_check;
+alter table eventcam.guests add constraint guests_share_mode_check check (share_mode in ('host','event'));
+alter table eventcam.guests add column if not exists share_chosen_at timestamptz;   -- null = the guest has not picked yet
+create index if not exists guests_event_share_idx on eventcam.guests(event_id) where share_mode = 'event';

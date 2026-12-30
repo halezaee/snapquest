@@ -49,7 +49,7 @@ function errMsg(e) {
   const map = {
     rate_limited: "err_rate", login_required: "err_login", no_cameras_left: "no_cams", event_ended: "ev_over",
     event_not_found: "ev_not_found", recovery_not_found: "recover_bad", end_in_past: "err_end_past", bad_date: "err_bad_date", bad_color: "err_bad_color",
-    not_fresh: "not_fresh", no_shots_left: "film_done", bad_theme: "err_bad_theme", event_purged: "err_event_purged",
+    not_fresh: "not_fresh", no_shots_left: "film_done", bad_theme: "err_bad_theme", event_purged: "err_event_purged", album_off: "err_album_off",
   };
   return t(map[c] || "err_generic");
 }
@@ -157,7 +157,8 @@ async function route() {
       case "ev": return viewHost(parts[1], q.get("tab") || (q.has("new") ? "qr" : "gallery"));
       case "e":
         if (parts[2] === "cam") return viewCamera(parts[1]);
-        if (parts[2] === "roll") return viewRoll(parts[1]);
+        if (parts[2] === "roll") return viewRoll(parts[1], q.get("tab") === "album" ? "album" : "mine");
+        if (parts[2] === "share") return viewShareChoice(parts[1]);
         return viewGuestEvent(parts[1]);
       case "recover": return viewRecover(parts[1] || "");
       default: return viewLanding();
@@ -346,6 +347,7 @@ async function viewCreate() {
         <label class="lbl" id="tp-new-l">${t("theme_title")}</label>
         <p class="hint" style="margin-top:0">${t("theme_sub")}</p>
         ${themePickerHTML("tp-new", DEFAULT_THEME)}
+        <label class="check album-check"><input type="checkbox" id="sa" checked> <span><b>${t("shared_album_lbl")}</b><small>${t("shared_album_s")}</small></span></label>
         <p class="purge-note">${t("purge_rule")}</p>
         <div id="c-err"></div>
         <div style="height:18px"></div>
@@ -363,6 +365,7 @@ async function viewCreate() {
       const r = await call("create_event", {
         name: $("#n").value, event_date: $("#d").value, end_time: $("#et").value, end_next_day: $("#nd").checked,
         cameras: +$("#cams").value, shots: +$("#shots").value, reveal: $("input[name=rv]:checked").value, theme: tpick.get(),
+        shared_album: $("#sa").checked,
       }, { host: true });
       rememberTheme(r.event.code, r.event.theme);
       location.hash = `#/ev/${r.event.code}?new`;
@@ -492,7 +495,7 @@ async function viewHost(code, tab) {
     el.innerHTML = `${data.event.purged && !flat.length ? "" : top}
       ${withPhotos.length ? withPhotos.map((g) => `
         <div class="guest-sec">
-          <div class="guest-h"><b>${esc(g.name)}</b><span class="gh-r"><span class="muted small">${t("guest_n", { n: g.photos.length })}</span>
+          <div class="guest-h"><b>${esc(g.name)}${data.event.shared_album && g.share_mode === "event" ? ` <span class="shared-badge">${t("shared_badge")}</span>` : ""}</b><span class="gh-r"><span class="muted small">${t("guest_n", { n: g.photos.length })}</span>
             ${selecting ? `<button class="btn ghost sm" data-selg="${g.id}" aria-pressed="${allSel(g)}">${allSel(g) ? t("sel_none") : t("sel_all")}</button>`
               : `<button class="btn ghost sm" data-zip="${g.id}">${t("dl_guest")}</button>`}</span></div>
           <div class="thumbs">${g.photos.map((p) => `<button class="thumb${selecting && sel.has(p.id) ? " on" : ""}" data-pid="${p.id}"${selecting ? ` aria-pressed="${sel.has(p.id)}"` : ""}><img loading="lazy" src="${esc(p.thumb)}" alt=""><span class="n">${p.seq}</span>${selecting ? `<span class="ck" aria-hidden="true"></span>` : ""}</button>`).join("")}</div>
@@ -539,6 +542,8 @@ async function viewHost(code, tab) {
       ${themePickerHTML("tp-set", ev.theme)}
       <button class="btn sm" id="tp-save" disabled>${t("theme_save")}</button>
       <hr class="hr">
+      <label class="check album-check"><input type="checkbox" id="sa-set" ${ev.shared_album ? "checked" : ""}> <span><b>${t("shared_album_lbl")}</b><small>${t("shared_album_s")}</small></span></label>
+      <hr class="hr">
       <button class="btn danger" id="del">${t("delete_ev")}</button>`;
     const upd = async (body) => {
       try { const r = await call("update_event", { code, ...body }, { host: true }); data.event = r.event; await load(); draw(); toast("✓"); }
@@ -551,6 +556,7 @@ async function viewHost(code, tab) {
     const savedTheme = THEME_IDS.includes(ev.theme) ? ev.theme : DEFAULT_THEME;
     const tpick = themePicker($("#tp-set"), savedTheme, (k) => { $("#tp-save").disabled = k === savedTheme; });
     $("#tp-save").onclick = () => upd({ theme: tpick.get() });
+    $("#sa-set").onchange = (e) => upd({ shared_album: e.target.checked }); // v1.0.21+: master switch, applies at once
     $("#del").onclick = async () => {
       const v = await confirmDialog(t("delete_confirm", { code: ev.code }), { input: "", danger: true });
       if (!v) return;
@@ -624,7 +630,7 @@ async function saveBlob(blob, name) {
 }
 const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60) || "photo";
 
-function viewer(list, idx, title, { onDelete = null } = {}) {
+function viewer(list, idx, title, { onDelete = null, fname = null } = {}) {
   if (idx < 0) return;
   const m = document.createElement("div"); m.className = "modal"; m.setAttribute("role", "dialog"); m.setAttribute("aria-modal", "true"); document.body.appendChild(m);
   const key = (e) => {
@@ -652,7 +658,7 @@ function viewer(list, idx, title, { onDelete = null } = {}) {
     };
     $("#vp", m).onclick = () => { idx--; show(); };
     $("#vn", m).onclick = () => { idx++; show(); };
-    $("#vdl", m).onclick = async () => { const b = await fetch(p.url).then((r) => r.blob()); saveBlob(b, `${safeName(p.guest || title)}-${String(p.seq).padStart(2, "0")}.jpg`); };
+    $("#vdl", m).onclick = async () => { const b = await fetch(p.url).then((r) => r.blob()); saveBlob(b, fname ? fname(p) : `${safeName(p.guest || title)}-${String(p.seq).padStart(2, "0")}.jpg`); };
     let sx = null; const im = $(".mimg", m);
     im.addEventListener("touchstart", (e) => (sx = e.touches[0].clientX), { passive: true });
     im.addEventListener("touchend", (e) => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; if (dx > 60 && idx) { idx--; show(); } else if (dx < -60 && idx < list.length - 1) { idx++; show(); } sx = null; });
@@ -717,7 +723,7 @@ async function viewGuestEvent(code) {
     try {
       const r = await call("join", { code, name: $("#gn").value });
       setGuestToken(code, r.gt); localStorage.setItem("sq_rc_" + code, r.recovery_code);
-      location.hash = `#/e/${code}/cam`;
+      location.hash = ev.shared_album ? `#/e/${code}/share` : `#/e/${code}/cam`; // v1.0.21+: pick photo sharing once, after the name
     } catch (err) { $("#j-err").innerHTML = `<div class="err-box">${errMsg(err)}</div>`; b.disabled = false; }
   });
 }
@@ -830,6 +836,47 @@ function cachedGuest(code) {
 }
 const fmtRc = (rc) => String(rc || "").replace(/^(.{4})(.{4})$/, "$1-$2");
 
+// ---------- guest: photo sharing choice (v1.0.21+) ----------
+// share_mode "host" (default) = only the host sees the guest's photos; "event" = fellow guests of this event see them in "Album bersama".
+const needsShareChoice = (st) => !!st?.event?.shared_album && !st.event.ended && !st.event.purged && st.guest?.share_chosen === false;
+function shareSegHTML(name, cur) {
+  return `<div class="seg col share-seg" role="radiogroup" aria-label="${t("share_q")}">
+    <label><input type="radio" name="${name}" value="host" ${cur !== "event" ? "checked" : ""}><span>${t("share_host")}<small>${t("share_host_s")}</small></span></label>
+    <label><input type="radio" name="${name}" value="event" ${cur === "event" ? "checked" : ""}><span>${t("share_event")}<small>${t("share_event_s")}</small></span></label>
+  </div>`;
+}
+async function setShareMode(code, mode, st) {
+  const r = await call("guest_share", { gt: guestToken(code), mode });
+  if (st) { st.guest.share_mode = r.share_mode; st.guest.share_chosen = true; saveGuest(code, guestToken(code), st); }
+  return r.share_mode;
+}
+async function viewShareChoice(code) {
+  code = String(code || "").toUpperCase();
+  render(shell({ body: spinner() }));
+  const st = await guestState(code); if (!st) return;
+  await useTheme(st.event.theme); rememberTheme(code, st.event.theme);
+  if (st.event.purged) return purgedScreen(st.event);
+  const next = st.event.ended ? `#/e/${code}/roll` : `#/e/${code}/cam`;
+  if (!st.event.shared_album) { location.hash = next; return; }
+  render(shell({ body: `
+    <section class="card share-card">
+      <p class="muted small names" style="margin:0 0 4px">${esc(st.event.name)} · ${esc(st.guest.name)}</p>
+      <h1>${t("share_q")}</h1>
+      <form id="f-share">
+        ${shareSegHTML("sm", st.guest.share_mode)}
+        <p class="hint">${t("share_note")}</p>
+        <div id="s-err"></div>
+        <div style="height:12px"></div>
+        <button class="btn" id="s-go">${t("share_go")}</button>
+      </form>
+    </section>` }));
+  $("#f-share").addEventListener("submit", async (e) => {
+    e.preventDefault(); const b = $("#s-go"); b.disabled = true;
+    try { await setShareMode(code, $("input[name=sm]:checked").value, st); location.hash = next; }
+    catch (err) { $("#s-err").innerHTML = `<div class="err-box">${errMsg(err)}</div>`; b.disabled = false; }
+  });
+}
+
 // ---------- guest: camera ----------
 async function viewCamera(code) {
   code = String(code || "").toUpperCase();
@@ -843,6 +890,7 @@ async function viewCamera(code) {
   if (!location.hash.toUpperCase().startsWith(`#/E/${code}/CAM`)) return; // navigated away meanwhile
   await useTheme(st.event.theme); rememberTheme(code, st.event.theme);
   if (st.event.purged) return purgedScreen(st.event);
+  if (needsShareChoice(st)) { location.hash = `#/e/${code}/share`; return; } // v1.0.21+: not picked yet (=== false: old caches wait for the server)
   let confirmed = !fresh; // shutter off until the server state is in
   let serverLeft = st.guest.shots_left;
   const unreserved = async () => (await pending(code)).filter((i) => !i.photo_id).length;
@@ -939,7 +987,7 @@ async function viewCamera(code) {
       forgetGuest(code); return route(); // any other answer: open again without the cache (shows the usual error page)
     }
     const a = st.event, b = r.event;
-    if (b.theme !== a.theme || b.name !== a.name || b.event_date !== a.event_date || !!b.ended !== !!a.ended || !!b.purged !== !!a.purged || r.guest.name !== st.guest.name) return route();
+    if (b.theme !== a.theme || b.name !== a.name || b.event_date !== a.event_date || !!b.ended !== !!a.ended || !!b.purged !== !!a.purged || r.guest.name !== st.guest.name || needsShareChoice(r)) return route();
     serverLeft = r.guest.shots_left; const was = left; left = serverLeft - (await unreserved()); confirmed = true;
     if (!alive) return;
     if (left <= 0 && was > 0 && !a.ended) showMsg(`<p>${t("film_done")}</p><a class="btn" href="#/e/${code}/roll">${t("my_roll")}</a>`);
@@ -1051,11 +1099,15 @@ function canShareFiles() {
   try { return isTouch() && !!navigator.share && !!navigator.canShare && navigator.canShare({ files: [new File([new Uint8Array([255, 216, 255])], "t.jpg", { type: "image/jpeg" })] }); }
   catch { return false; }
 }
-async function photoFile(code, p) {
+// v1.0.21+: shared-album files carry the photographer: SnapQuest-<CODE>-<name>-<nn>.jpg
+const fileSafe = (s) => String(s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "tetamu";
+const albumName = (code, p) => `SnapQuest-${code}-${fileSafe(p.guest)}-${String(p.seq).padStart(2, "0")}.jpg`;
+async function photoFile(name, p) {
   const r = await fetch(p.url); if (!r.ok) throw new Error("fetch " + r.status);
-  return new File([await r.blob()], saveName(code, p), { type: "image/jpeg" });
+  return new File([await r.blob()], name, { type: "image/jpeg" });
 }
-function saveAllButton(btn, lbl, stEl, list, code) {
+function saveAllButton(btn, lbl, stEl, list, code, { fname = null, allLabel = null } = {}) {
+  const nameOf = fname || ((p) => saveName(code, p));
   const share = canShareFiles();
   const batches = share ? saveBatches(list) : [list];
   const files = new Map(); // photo id -> File (kept, so "save again" does not download twice)
@@ -1064,20 +1116,20 @@ function saveAllButton(btn, lbl, stEl, list, code) {
   const range = (i) => { const a = batches.slice(0, i).reduce((n, b) => n + b.length, 0) + 1; return { a, b: a + batches[i].length - 1 }; };
   const label = () => {
     if (bi >= batches.length) { lbl.textContent = t("save_again"); return; }
-    lbl.textContent = share && batches.length > 1 ? t("save_range", range(bi)) : t("save_all");
+    lbl.textContent = share && batches.length > 1 ? t("save_range", range(bi)) : (allLabel || t("save_all"));
   };
   const load = async (batch) => {
     let n = 0; const todo = batch.filter((p) => !files.has(p.id));
     stEl.textContent = t("save_loading", { n: batch.length - todo.length, t: batch.length });
     const q = [...todo];
-    const worker = async () => { while (q.length) { const p = q.shift(); files.set(p.id, await photoFile(code, p)); n++; stEl.textContent = t("save_loading", { n: batch.length - todo.length + n, t: batch.length }); } };
+    const worker = async () => { while (q.length) { const p = q.shift(); files.set(p.id, await photoFile(nameOf(p), p)); n++; stEl.textContent = t("save_loading", { n: batch.length - todo.length + n, t: batch.length }); } };
     await Promise.all([1, 2, 3].map(worker));
     return batch.map((p) => files.get(p.id));
   };
   const downloadAll = async () => {
     for (let i = 0; i < list.length; i++) {
       stEl.textContent = t("save_dl", { n: i + 1, t: total });
-      const f = files.get(list[i].id) || await photoFile(code, list[i]); files.set(list[i].id, f);
+      const f = files.get(list[i].id) || await photoFile(nameOf(list[i]), list[i]); files.set(list[i].id, f);
       const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
       if (i < list.length - 1) await new Promise((r) => setTimeout(r, SAVE_DL_GAP));
@@ -1112,14 +1164,29 @@ function saveAllButton(btn, lbl, stEl, list, code) {
   btn.dataset.mode = share ? "share" : "download"; btn.dataset.batches = String(batches.length);
 }
 
-async function viewRoll(code) {
+async function viewRoll(code, tab = "mine") {
   code = String(code || "").toUpperCase();
   render(shell({ hero: "small", body: spinner() }));
   const st = await guestState(code); if (!st) return;
   await useTheme(st.event.theme); rememberTheme(code, st.event.theme);
   if (st.event.purged) return purgedScreen(st.event);
-  const q = await pending(code);
   const ev = st.event;
+  const album = !!ev.shared_album; // v1.0.21+: host master switch
+  if (!album) tab = "mine";
+  const tabs = album ? `<div class="tabs roll-tabs" role="tablist">
+      ${[["mine", t("my_roll")], ["album", t("album_tab")]].map(([k, l]) => `<button role="tab" data-rtab="${k}" aria-selected="${tab === k}">${l}</button>`).join("")}
+    </div>` : "";
+  const recov = `<section class="card">
+      <h3>${t("recovery_title")}</h3>
+      <div class="recov" id="rc">${fmtRc(st.guest.recovery_code)}</div>
+      <p class="muted small" style="margin:0">${t("recovery_note")} ${t("event_code")}: <b class="pixel" style="font-size:12px">${ev.code}</b></p>
+    </section>`;
+  const bindTabs = () => $$("[data-rtab]").forEach((b) => b.onclick = () => {
+    const k = b.dataset.rtab; if (k === tab) return;
+    history.replaceState(null, "", `#/e/${code}/roll${k === "album" ? "?tab=album" : ""}`); route();
+  });
+  if (tab === "album") return viewAlbum(code, st, tabs, recov, bindTabs);
+  const q = await pending(code);
   const done = st.photos.filter((p) => p.status === "done");
   const list = done.filter((p) => p.url).map((p) => ({ ...p, guest: st.guest.name }));
   let grid;
@@ -1129,8 +1196,10 @@ async function viewRoll(code) {
   else grid = `<div class="ok-box center"><b>${t("developing")}</b><p class="small" style="margin:6px 0 0">${t("develop_at", { time: fmtDateTime(ev.reveal_at) })}</p></div>
       <div class="thumbs">${done.map((p) => `<div class="thumb dev">${art("developingArt")}<span class="n">${p.seq}</span></div>`).join("")}
       ${q.map(() => `<div class="thumb pending">${t("uploading", { n: "" })}</div>`).join("")}</div>`;
+  const sharing = album && st.guest.share_mode === "event";
   render(shell({ hero: "small", body: `
     <section class="card">
+      ${tabs}
       <div class="headrow"><h1>${t("my_roll")}</h1><span class="pill">${st.guest.shots_used}/${ev.shots} ${t("taken")}</span></div>
       <p class="muted small names" style="margin:6px 0 14px">${esc(ev.name)} · ${esc(st.guest.name)}</p>
       ${ev.developed && list.length ? `<div class="purge-box save-box" role="status">
@@ -1140,14 +1209,27 @@ async function viewRoll(code) {
         <p class="small save-st" id="savest" aria-live="polite">${t("save_tip")}</p>
       </div>` : ""}
       ${grid}
-      <p class="muted small" style="margin-top:12px">${t("only_yours")}</p>
+      <p class="muted small" id="who-sees" style="margin-top:12px">${sharing ? t("only_shared") : t("only_yours")}</p>
       ${!ev.ended && st.guest.shots_left > 0 ? `<a class="btn" href="#/e/${code}/cam">${t("back_cam")}</a>` : ""}
     </section>
-    <section class="card">
-      <h3>${t("recovery_title")}</h3>
-      <div class="recov" id="rc">${fmtRc(st.guest.recovery_code)}</div>
-      <p class="muted small" style="margin:0">${t("recovery_note")} ${t("event_code")}: <b class="pixel" style="font-size:12px">${ev.code}</b></p>
-    </section>` }));
+    ${album ? `<section class="card share-set">
+      <h3>${t("share_title")}</h3>
+      ${shareSegHTML("rsm", st.guest.share_mode)}
+      <p class="hint" id="share-st" aria-live="polite"></p>
+    </section>` : ""}
+    ${recov}` }));
+  bindTabs();
+  $$("input[name=rsm]").forEach((r) => r.onchange = async () => {
+    const want = r.value, prev = st.guest.share_mode;
+    $$("input[name=rsm]").forEach((x) => (x.disabled = true));
+    try {
+      const m = await setShareMode(code, want, st);
+      $("#share-st").textContent = m === "event" ? t("share_now_event") : t("share_now_host");
+      $("#who-sees").textContent = m === "event" ? t("only_shared") : t("only_yours");
+    } catch (e) {
+      toast(errMsg(e), true); $$("input[name=rsm]").forEach((x) => (x.checked = x.value === prev));
+    } finally { $$("input[name=rsm]").forEach((x) => (x.disabled = false)); }
+  });
   $$("[data-pid]").forEach((b) => b.onclick = () => viewer(list, list.findIndex((p) => p.id === b.dataset.pid), ev.name));
   if ($("#saveall")) {
     const stop = $("[data-left]") ? startCountdowns() : null;
@@ -1158,6 +1240,66 @@ async function viewRoll(code) {
     const ms = new Date(ev.reveal_at).getTime() - Date.now();
     if (ms > 0 && ms < 864e5) { const tm = setTimeout(() => route(), ms + 1500); cleanup = () => clearTimeout(tm); }
   }
+}
+
+// ---------- guest: shared album (v1.0.21+) ----------
+// Photos of the event's guests who chose "Kongsi dengan tetamu lain", grouped by photographer (newest first).
+// The edge function decides everything (token, reveal rule, host switch, purge); thumbnails in the grid, full size in the viewer / saves.
+async function viewAlbum(code, st, tabs, recov, bindTabs) {
+  const ev = st.event;
+  const frame = (inner) => render(shell({ hero: "small", body: `
+    <section class="card album">
+      ${tabs}
+      <div class="headrow"><h1>${t("album_tab")}</h1></div>
+      <p class="muted small names" style="margin:6px 0 14px">${esc(ev.name)} · ${t("album_sub")}</p>
+      ${inner}
+    </section>
+    ${recov}` }));
+  frame(spinner().replace('class="card"', 'class="album-load"'));
+  bindTabs();
+  let a;
+  try { a = await call("guest_album", { gt: guestToken(code) }); }
+  catch (e) {
+    if (e.code === "guest_session_invalid") { clearGuestToken(code); forgetGuest(code); location.hash = `#/e/${code}`; return; }
+    frame(`<div class="err-box">${errMsg(e)}</div>`); bindTabs(); return;
+  }
+  if (!location.hash.includes(`/${code}/roll`)) return; // navigated away meanwhile
+  if (a.purged) return purgedScreen(ev);
+  if (!a.enabled) { history.replaceState(null, "", `#/e/${code}/roll`); return route(); }
+  const mineOff = a.share_mode !== "event" ? `<p class="muted small album-mine">${t("album_mine_off")}</p>` : "";
+  if (!a.developed) {
+    frame(`<div class="ok-box center"><b>${t("developing")}</b><p class="small" style="margin:6px 0 0">${t("album_dev", { time: fmtDateTime(a.reveal_at) })}</p></div>${mineOff}`);
+    bindTabs();
+    const ms = new Date(a.reveal_at).getTime() - Date.now();
+    if (ms > 0 && ms < 864e5) { const tm = setTimeout(() => route(), ms + 1500); cleanup = () => clearTimeout(tm); }
+    return;
+  }
+  const groups = a.photographers.map((g) => ({ ...g, label: g.mine ? `${g.name} (${t("album_you")})` : g.name,
+    photos: g.photos.filter((p) => p.url).map((p) => ({ ...p, guest: g.name })) })).filter((g) => g.photos.length);
+  const flat = groups.flatMap((g) => g.photos);
+  if (!flat.length) { frame(`<div class="empty">${art("cameraArt")}<p>${t("album_empty")}</p></div>${mineOff}`); bindTabs(); return; }
+  frame(`
+    <div class="purge-box save-box" role="status">
+      <p><b>${t("save_before", { time: fmtDateTime(ev.purge_at) })}</b></p>
+      <button class="btn save-all" id="saveall" type="button">${art("icon", "dl")} <span id="saveall-l"></span></button>
+      <p class="small save-st" id="savest" aria-live="polite">${t("save_tip")}</p>
+    </div>
+    ${mineOff}
+    ${groups.map((g) => `
+      <div class="guest-sec album-sec" data-gk="${esc(g.key)}">
+        <div class="guest-h"><b>${esc(g.label)}</b><span class="gh-r"><span class="muted small">${t("guest_n", { n: g.photos.length })}</span></span></div>
+        <div class="thumbs">${g.photos.map((p) => `<button class="thumb" data-apid="${p.id}"><img loading="lazy" decoding="async" src="${esc(p.thumb)}" alt=""><span class="n">${p.seq}</span></button>`).join("")}</div>
+        ${groups.length > 1 ? `<button class="btn ghost sm save-from" type="button" data-sg="${esc(g.key)}">${art("icon", "dl")} <span class="sf-l"></span></button>
+        <p class="small save-st sf-st" aria-live="polite"></p>` : ""}
+      </div>`).join("")}`);
+  bindTabs();
+  const fname = (p) => albumName(code, p);
+  $$("[data-apid]").forEach((b) => b.onclick = () => viewer(flat, flat.findIndex((p) => p.id === b.dataset.apid), ev.name, { fname }));
+  saveAllButton($("#saveall"), $("#saveall-l"), $("#savest"), flat, code, { fname, allLabel: t("album_save_all", { n: flat.length }) });
+  $$("[data-sg]").forEach((b) => {
+    const g = groups.find((x) => x.key === b.dataset.sg); const sec = b.closest(".album-sec");
+    saveAllButton(b, $(".sf-l", b), $(".sf-st", sec), g.photos, code, { fname, allLabel: t("album_save_from", { name: g.name }) });
+  });
 }
 
 // ---------- boot ----------

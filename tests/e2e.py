@@ -18,6 +18,12 @@ st = json.load(open(STATE)) if os.path.exists(STATE) and PHASE != "host" else {}
 os.makedirs(SHOTS, exist_ok=True)
 results = []
 
+def pass_share(pg):  # v1.0.23: events with the shared album on ask "Siapa boleh lihat gambar anda?" after the name -> keep the default (Host sahaja)
+    try:
+        pg.wait_for_selector("#f-share, .cam, .err-box", timeout=15000)
+        if pg.locator("#f-share").count(): pg.click("#s-go"); pg.wait_for_selector(".cam", timeout=15000)
+    except Exception as e: print("  pass_share:", e)
+
 def ok(name, cond, detail=""):
     results.append((name, bool(cond), detail))
     print(("PASS " if cond else "FAIL ") + name + (" — " + str(detail) if detail else ""), flush=True)
@@ -233,7 +239,7 @@ with sync_playwright() as p:
         pg.goto(BASE + "?e=" + code); pass_install(pg, "android"); pg.wait_for_selector("#f-join", timeout=15000)
         ok(f"guest join page (QR link) shows the event's theme ({TH})", theme(pg) == TH and pg.evaluate("getComputedStyle(document.querySelector('.card > h1')).fontFamily").find({"digicam": "SQMono", "wedding": "SQScript"}[TH]) >= 0, theme(pg))
         pg.wait_for_timeout(300); shot(pg, "05-guest-join")
-        pg.fill("#gn", "Aina"); pg.click("#j-go")
+        pg.fill("#gn", "Aina"); pg.click("#j-go"); pass_share(pg)
         pg.wait_for_selector("#vid", timeout=15000); pg.wait_for_function("document.querySelector('#vid').videoWidth > 0", timeout=15000)
         ok("guest A joins and live camera starts (getUserMedia)", True)
         pg.wait_for_function("document.querySelector('#pv') && document.querySelector('#pv').dataset.stamp", timeout=15000)
@@ -267,7 +273,7 @@ with sync_playwright() as p:
         pg.goto(BASE + "?e=" + code); pg.wait_for_selector("#inst-cont", timeout=15000)
         ok("v1.0.16: iPhone install tutorial, address keeps ?e=CODE (saved by Add to Home Screen)", pg.evaluate("document.querySelector('.inst').dataset.inst") == "ios-safari" and f"?e={code}" in pg.url, pg.url)
         pass_install(pg); pg.wait_for_selector("#f-join")
-        pg.fill("#gn", "Ben"); pg.click("#j-go")
+        pg.fill("#gn", "Ben"); pg.click("#j-go"); pass_share(pg)
         pg.wait_for_function("document.querySelector('#vid') && document.querySelector('#vid').videoWidth > 0", timeout=15000)
         ok(f"guest B (iPhone) camera in {TH}", theme(pg) == TH, theme(pg))
         take_photos(pg, 2)
@@ -444,7 +450,7 @@ with sync_playwright() as p:
         c, pg, path = ctx(b, "guestI", fresh=True)
         pg.add_init_script("navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('denied'), {name:'NotAllowedError'}));")
         pg.goto(BASE + "#/e/" + code); pass_install(pg); pg.wait_for_selector("#f-join")
-        pg.fill("#gn", "Dina"); pg.click("#j-go")
+        pg.fill("#gn", "Dina"); pg.click("#j-go"); pass_share(pg)
         pg.wait_for_selector("#nat", timeout=15000)
         ok("camera fallback: 'Open phone camera' button when getUserMedia fails", True)
         shot(pg, "16-guest-camera-fallback")
@@ -494,7 +500,7 @@ with sync_playwright() as p:
         c, pg, path = ctx(b, "guestD", profile=DESKTOP, fresh=True)
         pg.add_init_script("navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('none'), {name:'NotFoundError'}));")
         pg.goto(BASE + "#/e/" + code); pass_install(pg); pg.wait_for_selector("#f-join")
-        pg.fill("#gn", "Desk"); pg.click("#j-go"); pg.wait_for_selector("#vmsg:not([hidden])", timeout=15000)
+        pg.fill("#gn", "Desk"); pg.click("#j-go"); pass_share(pg); pg.wait_for_selector("#vmsg:not([hidden])", timeout=15000)
         ok("desktop without camera: no gallery/file fallback offered", pg.locator("#nat").count() == 0)
         c.close()
         # language toggle

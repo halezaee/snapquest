@@ -62,7 +62,7 @@ def ev(code, name, ended=False, reveal="after", developed=None, date=today, cams
     return dict(code=code, name=name, event_date=str(date), ends_at=iso(ends), closed_at=iso(ends) if ended else None,
                 cameras=cams, cameras_used=used, cameras_left=max(0, cams - used), shots=shots, reveal=reveal, theme=THEME,
                 ended=ended, reveal_at=iso(ends), developed=dev, photos=0 if purged else photos, created_at=iso(NOW - timedelta(days=3)),
-                purge_at=iso(ends + timedelta(hours=72)), purged=purged, purged_at=iso(ends + timedelta(hours=72, minutes=7)) if purged else None)
+                purge_at=iso(ends + timedelta(hours=72)), purged=purged, purged_at=iso(ends + timedelta(hours=72, minutes=7)) if purged else None, shared_album=True)
 
 EVENTS = [
     ev("LIVE01", LONG, photos=128),
@@ -80,7 +80,7 @@ def guests():
         ph = []
         for s in range([18, 5, 3, 9, 1, 0, 12, 24][gi]):
             k += 1; ph.append(dict(id=f"p{k}", seq=s + 1, taken_at=iso(NOW), url=img(k), thumb=img(k)))
-        out.append(dict(id=f"g{gi}", name=n, shots_used=len(ph), photos=ph))
+        out.append(dict(id=f"g{gi}", name=n, shots_used=len(ph), photos=ph, share_mode="event" if gi in (0, 1, 3, 7) else "host"))  # v1.0.21+ Dikongsi badge
     return out
 GUESTS = guests()
 HOST_EVENT = dict(event={k: v for k, v in EVENTS[0].items() if k != "photos"}, stats=dict(shots_taken=72, photos=72, bytes=9e6), guests=GUESTS)
@@ -96,7 +96,10 @@ def guest_me(code):
     elif code == "GDONE1":  # developed
         e = ev(code, WORD, ended=True, shots=24)
         ph = [dict(id=f"q{i}", seq=i + 1, status="done", taken_at=iso(NOW), url=img(i), thumb=img(i), bytes=300000) for i in range(14)]
-        g = dict(name="Nurul Syafiqah binti Ismail", recovery_code="WXYZ6789", shots_used=14, shots_left=10)
+        g = dict(name="Nurul Syafiqah binti Ismail", recovery_code="WXYZ6789", shots_used=14, shots_left=10, share_mode="event", share_chosen=True)
+    elif code == "GSHR01":  # v1.0.21+: joined, has not picked photo sharing yet
+        e = ev(code, LONG, reveal="after", developed=False, shots=24)
+        ph = []; g = dict(name=GLONG, recovery_code="SHRE2345", shots_used=0, shots_left=24, share_mode="host", share_chosen=False)
     elif code == "GPURG1":  # v1.0.20: photos auto-deleted
         e = ev(code, WORD, purged=True, shots=24)
         ph = []; g = dict(name="Aina", recovery_code="PQRS2345", shots_used=14, shots_left=10)
@@ -105,6 +108,20 @@ def guest_me(code):
         ph = []; g = dict(name=GLONG, recovery_code="KLMN3456", shots_used=3, shots_left=21)
     e.pop("photos", None)
     return dict(event=e, guest=g, photos=ph)
+
+def guest_album(code):  # v1.0.21+ shared album fixtures
+    e = guest_me(code)["event"]
+    base = dict(enabled=True, developed=e["developed"], reveal_at=e["reveal_at"], purged=e["purged"], share_mode="event", photographers=[], total=0)
+    if not e["developed"]: return base
+    names = [(GLONG, False, 7), ("Nurul Syafiqah binti Ismail", True, 4), ("Aina", False, 2), ("Mak Cik Rosnah (Kampung Piasau, Kota Belud)", False, 11)]
+    k = 0
+    for gi, (n, mine, cnt) in enumerate(names):
+        ph = []
+        for s_ in range(cnt):
+            k += 1; ph.append(dict(id=f"a{k}", seq=cnt - s_, taken_at=iso(NOW), bytes=420000, url=img(k), thumb=img(k)))
+        base["photographers"].append(dict(key=f"p{gi + 1}", name=n, mine=mine, photos=ph))
+    base["total"] = k
+    return base
 
 def api_response(body):
     a = body.get("action"); code = str(body.get("code") or "").upper()
@@ -115,6 +132,8 @@ def api_response(body):
         return 200, dict(event=e)
     if a == "delete_photos": ids = body.get("photo_ids") or []; return 200, dict(deleted=len(ids), ids=ids, refunded=len(ids), refund=True)
     if a == "guest_me": return 200, guest_me(str(body.get("code") or "") or "LIVE01")
+    if a == "guest_share": return 200, dict(share_mode=body.get("mode"), share_chosen=True)
+    if a == "guest_album": return 200, guest_album(str(body.get("code") or ""))
     return 200, {}
 
 # guest_me body has only gt; map token -> code
@@ -146,7 +165,7 @@ def make_handler(scale):
         if url.startswith(API):
             if req.method == "OPTIONS": return route.fulfill(status=204, headers=CORS, body="")
             body = json.loads(req.post_data or "{}")
-            if body.get("action") == "guest_me": body["code"] = token_code(body.get("gt"))
+            if body.get("action") in ("guest_me", "guest_album", "guest_share"): body["code"] = token_code(body.get("gt"))
             st, js = api_response(body)
             return route.fulfill(status=st, headers={**CORS, "content-type": "application/json"}, body=json.dumps(js))
         if url.startswith("https://img.test/"):
@@ -232,7 +251,7 @@ def prep(page, auth=True, lang="ms", deny=False, install=None):
         // v1.0.16: the guest install step is skipped on every screen except the install screens (install = forced platform)
         if (install) localStorage.setItem('sqtest_platform', install); else localStorage.setItem('sq_install_skip', '1');
         if (auth) localStorage.setItem('sq_auth', s);
-        for (const c of ['CAM001','GDEV01','GDONE1','GPURG1']) localStorage.setItem('sq_g_' + c, 'tok:' + c);
+        for (const c of ['CAM001','GDEV01','GDONE1','GPURG1','GSHR01']) localStorage.setItem('sq_g_' + c, 'tok:' + c);
         if (deny) localStorage.setItem('sqtest_deny', '1');
         // guests who already opened an event's page remember its theme (recovery page for that code)
         localStorage.setItem('sq_theme_ABC123', theme); }""", [session_json(), auth, lang, deny, THEME, install])
@@ -259,6 +278,8 @@ def s_themepick(page):  # v1.0.13: theme picker in the new event form, Digicam (
 def s_camflash(page):  # camera with the flash toggle on (OSD flash icon in digicam)
     go(page, "#/e/CAM001/cam", "#shoot", auth=False, wait=1500)
     page.evaluate("() => { const f = document.querySelector('#flash'); f.hidden = false; f.click(); }"); page.wait_for_timeout(200)
+def s_albumviewer(page):
+    go(page, "#/e/GDONE1/roll?tab=album", ".album-sec img", auth=False, wait=900); page.click("[data-apid] >> nth=0"); page.wait_for_selector(".modal img"); page.wait_for_timeout(500)
 def s_newkbd(page):  # name input focused (keyboard): field must stay visible
     go(page, "#/new", "#f-new"); page.fill("#n", LONG); page.focus("#shots")
 
@@ -314,6 +335,15 @@ SCREENS = [
     ("42-guest-purged-join", lambda p: go(p, "#/e/PURG02", ".purged-card", auth=False)),
     ("43-guest-purged-roll", lambda p: go(p, "#/e/GPURG1/roll", ".purged-card", auth=False)),
     ("44-guest-purged-en", lambda p: go(p, "#/e/GPURG1/cam", ".purged-card", auth=False, lang="en")),
+    # v1.0.21+ shared album
+    ("45-share-choice", lambda p: go(p, "#/e/GSHR01/share", "#f-share", auth=False)),
+    ("46-share-choice-en", lambda p: go(p, "#/e/GSHR01/share", "#f-share", auth=False, lang="en")),
+    ("47-roll-sharing", lambda p: go(p, "#/e/GDONE1/roll", ".share-set", auth=False, wait=900)),
+    ("48-album", lambda p: go(p, "#/e/GDONE1/roll?tab=album", ".album-sec img", auth=False, wait=1200)),
+    ("49-album-en", lambda p: go(p, "#/e/GDONE1/roll?tab=album", ".album-sec img", auth=False, lang="en", wait=1200)),
+    ("50-album-developing", lambda p: go(p, "#/e/GDEV01/roll?tab=album", ".album .ok-box", auth=False)),
+    ("51-album-viewer", s_albumviewer),
+    ("52-cam-redirects-to-share", lambda p: go(p, "#/e/GSHR01/cam", "#f-share", auth=False, wait=800)),
 ]
 
 DENY_JS = """try { const pl = localStorage.getItem('sqtest_platform'); if (pl) window.__SQ_INSTALL_PLATFORM = pl; } catch (e) {}
@@ -345,7 +375,7 @@ def main():
                 try:
                     fn(page)
                     res = page.evaluate(CHECK_JS)
-                    page.screenshot(path=os.path.join(OUT, vname, sname + ".png"), full_page=not sname.startswith(("05", "06", "16", "18", "25", "26", "28", "29")))
+                    page.screenshot(path=os.path.join(OUT, vname, sname + ".png"), full_page=not sname.startswith(("05", "06", "16", "18", "25", "26", "28", "29", "51")))
                 except Exception as e:
                     res = {"error": str(e).split("\n")[0]}
                 report[sname] = res

@@ -1,6 +1,17 @@
 // Bahasa Melayu (default) + English.
 const D = {
   ms: {
+    // v1.0.21+: shared album (each guest chooses: host only, or share with fellow guests)
+    share_q: "Siapa boleh lihat gambar anda?", share_host: "Host sahaja", share_host_s: "Hanya tuan rumah nampak gambar anda.",
+    share_event: "Kongsi dengan tetamu lain", share_event_s: "Tetamu lain boleh lihat & simpan gambar anda dalam Album bersama.",
+    share_note: "Boleh tukar bila-bila masa dalam Gulungan saya.", share_go: "Teruskan", share_title: "Perkongsian gambar",
+    share_now_host: "✓ Gambar anda kini untuk tuan rumah sahaja", share_now_event: "✓ Gambar anda dikongsi dalam Album bersama",
+    album_tab: "Album bersama", album_sub: "Gambar daripada tetamu yang memilih untuk berkongsi.", album_empty: "Belum ada gambar dikongsi.",
+    album_dev: "Album bersama dibuka pada {time}.", album_save_all: "Simpan semua ({n})", album_save_from: "Simpan semua dari {name}",
+    album_you: "Anda", album_mine_off: "Gambar anda tidak dikongsi. Tukar di Perkongsian gambar (tab Gulungan saya) jika mahu berkongsi.",
+    only_shared: "Tuan rumah dan tetamu lain (Album bersama) boleh lihat gambar ini.",
+    shared_album_lbl: "Benarkan album bersama", shared_album_s: "Tetamu boleh pilih untuk kongsi gambar mereka dengan tetamu lain. Gambar tetamu yang tidak berkongsi hanya untuk anda.",
+    shared_album_save: "Simpan", shared_badge: "Dikongsi", err_album_off: "Tuan rumah telah menutup album bersama.",
     // v1.0.20: photos auto-delete 3 days after the event ends
     purge_banner: "Gambar akan dipadam secara automatik pada {time} — muat turun ZIP sekarang.", purge_left: "Tinggal {t}", purge_zip: "Muat turun ZIP",
     purge_card: "Dipadam auto {time}", purged_t: "Gambar telah dipadam", purged_host: "Gambar majlis ini dipadam secara automatik pada {time} (3 hari selepas majlis tamat).",
@@ -89,6 +100,16 @@ const D = {
     guest_n: "{n} gambar", host_dash: "Papan pemuka", total_size: "Saiz",
   },
   en: {
+    share_q: "Who can see your photos?", share_host: "Host only", share_host_s: "Only the host sees your photos.",
+    share_event: "Share with other guests", share_event_s: "Other guests can view & save your photos in the Shared album.",
+    share_note: "You can change this anytime in My roll.", share_go: "Continue", share_title: "Photo sharing",
+    share_now_host: "✓ Your photos are now for the host only", share_now_event: "✓ Your photos are shared in the Shared album",
+    album_tab: "Shared album", album_sub: "Photos from guests who chose to share.", album_empty: "No shared photos yet.",
+    album_dev: "The shared album opens at {time}.", album_save_all: "Save all ({n})", album_save_from: "Save all from {name}",
+    album_you: "You", album_mine_off: "Your photos aren't shared. Change it under Photo sharing (My roll tab) if you'd like to share.",
+    only_shared: "The host and other guests (Shared album) can see these photos.",
+    shared_album_lbl: "Allow shared album", shared_album_s: "Guests can choose to share their photos with other guests. Photos of guests who don't share stay for you only.",
+    shared_album_save: "Save", shared_badge: "Shared", err_album_off: "The host has turned the shared album off.",
     purge_banner: "Photos will be deleted automatically on {time} — download the ZIP now.", purge_left: "{t} left", purge_zip: "Download ZIP",
     purge_card: "Auto-deletes {time}", purged_t: "Photos have been deleted", purged_host: "This event's photos were deleted automatically on {time} (3 days after it ended).",
     purged_guest_t: "This event's photos have been deleted", purged_guest_s: "Photos are kept for 3 days after the event ends, then deleted automatically. Thanks for joining!",
