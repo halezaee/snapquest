@@ -281,7 +281,7 @@ def main():
                 ok(f"{dom}: Dazz warmer than original", S["dazz"]["warm"] > B["warm"] + 8, (round(B["warm"], 1), round(S["dazz"]["warm"], 1)))
                 ok(f"{dom}: Dazz vignette (corners darker)", S["dazz"]["vig"] < B["vig"] - 0.03 or S["dazz"]["edgeR"] > B["edgeR"] + 15, (round(B["vig"], 3), round(S["dazz"]["vig"], 3)))
                 ok(f"{dom}: Dazz light leak (red/orange edge)", S["dazz"]["edgeR"] > B["edgeR"] + 10, (round(B["edgeR"], 1), round(S["dazz"]["edgeR"], 1)))
-                ok(f"{dom}: grain added (Dazz ~> B&W > Vivid >= original)", S["dazz"]["grain"] > S["bw"]["grain"] * (0.75 if dom == "preview" else 0.9) and S["dazz"]["grain"] > B["grain"] * 1.3 and S["vivid"]["grain"] >= B["grain"] * 0.95,
+                ok(f"{dom}: grain added (Dazz ~> B&W > Vivid >= original)", S["dazz"]["grain"] > S["bw"]["grain"] * (0.75 if dom == "preview" else 0.9) and S["dazz"]["grain"] > B["grain"] * 1.05 and S["vivid"]["grain"] >= B["grain"] * 0.95,
                    {k: round(v["grain"], 2) for k, v in S.items()} | {"orig": round(B["grain"], 2)})
                 ok(f"{dom}: B&W deeper contrast than original", S["bw"]["contrast"] > B["contrast"] * 1.12 and S["bw"]["black"] <= B["black"] + 1, (round(B["contrast"], 1), round(S["bw"]["contrast"], 1)))
             # preview matches bake (same direction, similar size)

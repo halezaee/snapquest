@@ -8,13 +8,13 @@
 export const FILTERS = [
   { id: "dazz", label: "DAZZ",
     css: [["contrast", 1.06], ["saturate", 1.04], ["sepia", 0.22], ["brightness", 1.03]],
-    mult: [255, 240, 210], screen: [18, 32, 30], grain: 0.15, clump: true, vignette: 0.42, leak: true },
+    mult: [255, 240, 210], screen: [18, 32, 30], grain: 0.045, clump: true, vignette: 0.42, leak: true },
   { id: "vivid", label: "VIVID",
     css: [["contrast", 1.12], ["saturate", 1.5], ["brightness", 1.05]],
-    mult: null, screen: null, grain: 0.05, clump: false, vignette: 0, leak: false },
+    mult: null, screen: null, grain: 0.015, clump: false, vignette: 0, leak: false },
   { id: "bw", label: "B&W",
     css: [["grayscale", 1], ["contrast", 1.45], ["brightness", 0.96]],
-    mult: null, screen: null, grain: 0.09, clump: false, vignette: 0.18, leak: false },
+    mult: null, screen: null, grain: 0.027, clump: false, vignette: 0.18, leak: false },
 ];
 export const DEFAULT_FILTER = "dazz";
 export const getFilter = (id) => FILTERS.find((f) => f.id === id) || FILTERS[0];
