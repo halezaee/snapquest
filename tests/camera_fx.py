@@ -13,7 +13,8 @@ from playwright.sync_api import sync_playwright
 
 HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.dirname(HERE)
 ENGINE = os.environ.get("ENGINE", "chromium"); PART = os.environ.get("FX_PART", "all")
-OUT = os.path.join(APP, "..", "screenshots", "v111-" + ENGINE); os.makedirs(OUT, exist_ok=True)
+THEME = os.environ.get("FX_THEME", "pixel")  # v1.0.13: event theme of the mocked event (pixel | digicam)
+OUT = os.path.join(APP, "..", "screenshots", "v113-" + ENGINE + ("" if THEME == "pixel" else "-" + THEME)); os.makedirs(OUT, exist_ok=True)
 GLFPS = 20  # headless = software GL (SwiftShader / WebKit software compositing): the compositor, not our code, caps rAF here
 PORT = int(os.environ.get("FX_PORT", "8131")); BASE = f"http://localhost:{PORT}/"
 SB = "https://luyyfrhhjiczvugkjblq.supabase.co"; API = SB + "/functions/v1/api"
@@ -37,7 +38,7 @@ def guest_me():
     from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc); iso = lambda d: d.isoformat().replace("+00:00", "Z")
     e = dict(code="CAM001", name="Majlis Ujian Kamera", event_date=str(now.date()), ends_at=iso(now + timedelta(hours=5)), closed_at=None,
-             cameras=10, cameras_used=2, cameras_left=8, shots=24, reveal="instant", theme="pixel", stamp_bg=EV_BG, stamp_fg=EV_FG, ended=False, reveal_at=iso(now), developed=True)
+             cameras=10, cameras_used=2, cameras_left=8, shots=24, reveal="instant", theme=THEME, stamp_bg=EV_BG, stamp_fg=EV_FG, ended=False, reveal_at=iso(now), developed=True)
     return dict(event=e, guest=dict(name="Hale", recovery_code="KLMN3456", shots_used=0, shots_left=24), photos=[])
 FS_RE = re.compile(r"(font-size\s*:\s*)([^;\"}]+)")
 def scale_fs(text, f):
@@ -311,6 +312,15 @@ LAYOUT_JS = r"""() => { const R = (e) => e.getBoundingClientRect(), vf = R(docum
     if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push('deck overlap ' + deck[i][0] + ' / ' + deck[j][0]); }
   deck.forEach(([n, r]) => { if (r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5 || r.left < -0.5) out.push('deck offscreen ' + n); });
   const z = document.querySelector('#zoom'); if (z && !z.hidden && z.scrollWidth > z.clientWidth + 1) out.push('zoom text overflow');
+  // v1.0.13 digicam: W/T rocker halves are real tap targets; LCD OSD stays inside the screen, clear of the filter buttons
+  document.querySelectorAll('#zrock:not([hidden]) .zside').forEach((b) => { const r = R(b); if (r.width && (r.width < 44 || r.height < 44)) out.push('small rocker ' + b.id + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)); });
+  const vis = (e) => { const r = R(e); return getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden' && r.width > 0 && r.height > 0; };
+  const osd = [...document.querySelectorAll('.vf-osd .osd-top, .vf-osd .osd-sub, .vf-osd .osd-zbar, .vf-osd .osd-af')].filter(vis).map((e) => [e.className, R(e)]);
+  osd.forEach(([n, r]) => { if (r.left < vf.left - 0.5 || r.right > vf.right + 0.5 || r.top < vf.top - 0.5 || r.bottom > vf.bottom + 0.5) out.push('osd outside screen ' + n);
+    bs.forEach((b, i) => { if (n !== 'osd-af' && r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom) out.push('osd over filter button ' + n + ' ' + i); }); });
+  for (let i = 0; i < osd.length; i++) for (let j = i + 1; j < osd.length; j++) { const [na, a] = osd[i], [nb, b] = osd[j]; if (na === 'osd-af' || nb === 'osd-af') continue;
+    if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push('osd overlap ' + na + ' / ' + nb); }
+  document.querySelectorAll('.vf-osd .osd-top > *, .vf-osd .osd-sub > *').forEach((e) => { if (vis(e) && e.scrollWidth > e.clientWidth + 1 && e.clientWidth) out.push('osd text overflow ' + (e.id || e.className)); });
   if (document.documentElement.scrollWidth > innerWidth + 1) out.push('page overflow-x');
   return out; }"""
 
@@ -613,6 +623,14 @@ def main():
                     p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(250)
                     issues = p.evaluate(LAYOUT_JS)
                     ok(f"layout {name} [{fid}] clean", not issues, issues)
+                if THEME == "digicam":
+                    osd = lambda: p.evaluate("() => [document.querySelector('#osd-n').textContent, document.querySelector('#osd-f').textContent, document.querySelector('#osd-z').textContent, document.querySelector('#cnt').textContent]")
+                    o = osd(); ok(f"digicam {name}: LCD OSD shows shots left, filter, zoom", o[0] == str(int(o[3])) and o[1] == "B&W" and o[2] == "1.0x", o)
+                    if name == "360x780-t150":
+                        p.click("#zt"); p.wait_for_timeout(700); a = (p.inner_text("#zoom").strip(), osd()[2], p.is_disabled("#zt"))
+                        p.click("#zw"); p.wait_for_timeout(700); p.click("#zw"); p.wait_for_timeout(1200); b = (p.inner_text("#zoom").strip(), osd()[2], p.is_disabled("#zw"))
+                        ok("digicam W/T rocker: T -> 2x (T end dimmed), W W -> .5x (W end dimmed), OSD follows", a == ("2x", "2.0x", True) and b == (".5x", "0.5x", True), (a, b))
+                        p.click("#zt"); p.wait_for_timeout(1200)
                 p.click(".fbtn[data-f=dazz]"); p.wait_for_timeout(600)
                 p.screenshot(path=os.path.join(OUT, f"layout-{name}.png"))
                 ok(f"no page errors ({name})", not errs, errs[:3]); c.close()

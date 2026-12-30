@@ -46,6 +46,14 @@ function stampColor(v: unknown) {
   if (!/^#[0-9a-f]{6}$/.test(s)) fail(400, "bad_color");
   return s;
 }
+// event theme (v1.0.13): chosen by the host per event; guests of that event see it
+const THEMES = ["pixel", "digicam"], DEFAULT_THEME = "pixel";
+function themeVal(v: unknown) {
+  if (v === undefined || v === null || v === "") return undefined;
+  const s = String(v).trim().toLowerCase();
+  if (!THEMES.includes(s)) fail(400, "bad_theme");
+  return s;
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const normCode = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
@@ -70,7 +78,7 @@ function publicEvent(e: any, used: number) {
     code: e.code, name: e.name,
     event_date: e.event_date instanceof Date ? e.event_date.toISOString().slice(0, 10) : String(e.event_date).slice(0, 10), ends_at: e.ends_at, closed_at: e.closed_at,
     cameras: e.cameras, cameras_used: used, cameras_left: Math.max(0, e.cameras - used),
-    shots: e.shots, reveal: e.reveal, theme: e.theme, stamp_bg: e.stamp_bg ?? STAMP_BG, stamp_fg: e.stamp_fg ?? STAMP_FG, ended: s.ended, reveal_at: s.revealAt, developed: s.developed,
+    shots: e.shots, reveal: e.reveal, theme: THEMES.includes(e.theme) ? e.theme : DEFAULT_THEME, stamp_bg: e.stamp_bg ?? STAMP_BG, stamp_fg: e.stamp_fg ?? STAMP_FG, ended: s.ended, reveal_at: s.revealAt, developed: s.developed,
   };
 }
 
@@ -267,7 +275,7 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     if (!(cameras >= 1 && cameras <= 200)) fail(400, "bad_cameras");
     if (!(shots >= 1 && shots <= 100)) fail(400, "bad_shots");
     const reveal = b.reveal === "instant" ? "instant" : "after";
-    const theme = /^[a-z0-9-]{1,20}$/.test(String(b.theme ?? "")) ? String(b.theme) : "pixel";
+    const theme = themeVal(b.theme) ?? DEFAULT_THEME;
     const stampBg = stampColor(b.stamp_bg) ?? null, stampFg = stampColor(b.stamp_fg) ?? null;
     for (let i = 0; i < 6; i++) {
       const code = randCode(6);
@@ -303,7 +311,7 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     const u = await hostUser(req);
     const e = await ownedEvent(u.id, b.code);
     // stamp colours: validated before anything changes; apply to new shots only (guests read them when the camera opens)
-    const sBg = stampColor(b.stamp_bg), sFg = stampColor(b.stamp_fg);
+    const sBg = stampColor(b.stamp_bg), sFg = stampColor(b.stamp_fg), th = themeVal(b.theme);
     if (b.close) {
       await sql`update eventcam.events set closed_at = now() where id = ${e.id} and closed_at is null`;
     }
@@ -320,6 +328,7 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
     }
     if (sBg) await sql`update eventcam.events set stamp_bg = ${sBg} where id = ${e.id}`;
     if (sFg) await sql`update eventcam.events set stamp_fg = ${sFg} where id = ${e.id}`;
+    if (th) await sql`update eventcam.events set theme = ${th} where id = ${e.id}`;
     if (b.name) {
       const n = clean(b.name, 80);
       if (n) await sql`update eventcam.events set name = ${n} where id = ${e.id}`;

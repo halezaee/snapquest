@@ -1,5 +1,5 @@
 import { t, getLang, setLang, fmtDateTime, fmtTime, fmtDate } from "./i18n.js";
-import { applyTheme, art } from "./theme.js";
+import { applyTheme, art, artOf, THEME_IDS, DEFAULT_THEME, cachedTheme, rememberTheme } from "./theme.js";
 import { sb, call, currentUser, displayName, toEmail, guestToken, setGuestToken, clearGuestToken } from "./api.js";
 import { Camera, fromFile, isTouch, click } from "./camera.js";
 import { FILTERS, DEFAULT_FILTER, newLeak, loadStampFonts, stampChip, contrast, STAMP_BG, STAMP_FG, hexOK } from "./filters.js";
@@ -50,7 +50,7 @@ function errMsg(e) {
   const map = {
     rate_limited: "err_rate", login_required: "err_login", no_cameras_left: "no_cams", event_ended: "ev_over",
     event_not_found: "ev_not_found", recovery_not_found: "recover_bad", end_in_past: "err_end_past", bad_date: "err_bad_date", bad_color: "err_bad_color",
-    not_fresh: "not_fresh", no_shots_left: "film_done",
+    not_fresh: "not_fresh", no_shots_left: "film_done", bad_theme: "err_bad_theme",
   };
   return t(map[c] || "err_generic");
 }
@@ -120,6 +120,10 @@ async function route() {
   const [path, qs] = hash.split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const q = new URLSearchParams(qs || "");
+  // v1.0.13: host app shell = pixel; an event's pages (guest join/camera/roll/recovery, host dashboard) use that event's theme.
+  // The theme last seen for the code is applied at once; the API answer then confirms it.
+  const evCode = ["e", "ev", "recover"].includes(parts[0]) && parts[1] ? parts[1] : null;
+  applyTheme(evCode ? cachedTheme(evCode) : DEFAULT_THEME);
   try {
     if (!parts.length) return viewLanding();
     switch (parts[0]) {
@@ -158,7 +162,7 @@ async function viewLanding() {
       <p class="muted">${t("host_sub")}</p>
       <a class="btn ${u ? "" : "ghost"}" href="${u ? "#/events" : "#/login"}">${u ? t("my_events_btn") : t("host_btn")}</a>
     </section>
-    <p class="muted small center" style="color:#fff">${esc(t("tagline"))}${ios ? "<br>" + t("ios_install") : ""}</p>` }));
+    <p class="small center tagline">${esc(t("tagline"))}${ios ? "<br>" + t("ios_install") : ""}</p>` }));
   $("#f-code").addEventListener("submit", (e) => {
     e.preventDefault();
     const c = $("#code").value.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -298,6 +302,35 @@ function stampPicker(root, getName, bg, fg, onChange) {
   return { get: () => ({ stamp_bg: cur.bg, stamp_fg: cur.fg }), redraw: draw };
 }
 
+// ---------- event theme picker (v1.0.13; host: new event form + Settings tab) ----------
+// Two cards with a mini preview drawn by each theme itself, whatever theme the page currently shows.
+function themePickerHTML(id, cur) {
+  cur = THEME_IDS.includes(cur) ? cur : DEFAULT_THEME;
+  return `<div class="theme-pick" id="${id}" role="radiogroup" aria-labelledby="${id}-l">
+    ${THEME_IDS.map((k) => `<button type="button" class="tp-card" role="radio" data-tid="${k}" aria-checked="${k === cur}" tabindex="${k === cur ? 0 : -1}">
+      <span class="tp-prev" aria-hidden="true">${artOf(k, "themeThumb")}</span>
+      <span class="tp-txt"><b>${t("theme_" + k)}</b><small>${t("theme_" + k + "_s")}</small></span>
+      <span class="tp-ck" aria-hidden="true"></span></button>`).join("")}
+  </div>`;
+}
+function themePicker(root, cur, onChange) {
+  cur = THEME_IDS.includes(cur) ? cur : DEFAULT_THEME;
+  const cards = $$(".tp-card", root);
+  const set = (k, focus) => {
+    cur = k;
+    cards.forEach((b) => { const on = b.dataset.tid === k; b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); });
+    onChange?.(k);
+  };
+  cards.forEach((b, i) => {
+    b.addEventListener("click", () => set(b.dataset.tid));
+    b.addEventListener("keydown", (e) => {
+      const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return;
+      e.preventDefault(); set(cards[(i + d + cards.length) % cards.length].dataset.tid, true);
+    });
+  });
+  return { get: () => cur };
+}
+
 // ---------- create event ----------
 async function viewCreate() {
   const u = await needHost(); if (!u) return;
@@ -326,6 +359,9 @@ async function viewCreate() {
           <label><input type="radio" name="rv" value="after" checked><span>${t("reveal_after")}<small>${t("reveal_after_s")}</small></span></label>
           <label><input type="radio" name="rv" value="instant"><span>${t("reveal_instant")}<small>${t("reveal_instant_s")}</small></span></label>
         </div>
+        <label class="lbl" id="tp-new-l">${t("theme_title")}</label>
+        <p class="hint" style="margin-top:0">${t("theme_sub")}</p>
+        ${themePickerHTML("tp-new", DEFAULT_THEME)}
         <label class="lbl">${t("stamp_title")}</label>
         <p class="hint" style="margin-top:0">${t("stamp_sub")}</p>
         ${stampPickerHTML("sp-new", STAMP_BG, STAMP_FG)}
@@ -338,6 +374,7 @@ async function viewCreate() {
     const i = $("#" + b.dataset.for); const v = Math.min(+i.max, Math.max(+i.min, (+i.value || 0) + +b.dataset.step)); i.value = v;
   }));
   const picker = stampPicker($("#sp-new"), () => $("#n").value, STAMP_BG, STAMP_FG);
+  const tpick = themePicker($("#tp-new"), DEFAULT_THEME);
   $("#n").addEventListener("input", () => picker.redraw());
   $("#f-new").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -345,8 +382,9 @@ async function viewCreate() {
     try {
       const r = await call("create_event", {
         name: $("#n").value, event_date: $("#d").value, end_time: $("#et").value, end_next_day: $("#nd").checked,
-        cameras: +$("#cams").value, shots: +$("#shots").value, reveal: $("input[name=rv]:checked").value, theme: "pixel", ...picker.get(),
+        cameras: +$("#cams").value, shots: +$("#shots").value, reveal: $("input[name=rv]:checked").value, theme: tpick.get(), ...picker.get(),
       }, { host: true });
+      rememberTheme(r.event.code, r.event.theme);
       location.hash = `#/ev/${r.event.code}?new`;
     } catch (err) {
       $("#c-err").innerHTML = `<div class="err-box">${errMsg(err)}</div>`; go.disabled = false; go.textContent = t("create_btn");
@@ -366,6 +404,7 @@ async function viewHost(code, tab) {
   }
   const draw = () => {
     const ev = data.event;
+    applyTheme(ev.theme); rememberTheme(code, ev.theme); // the dashboard + gallery show the event's own theme (v1.0.13)
     const nPhotos = data.stats.photos;
     render(shell({ hero: "small", back: "#/events", page: "dash", body: `
       <div class="dash-side">
@@ -504,6 +543,11 @@ async function viewHost(code, tab) {
       <label class="lbl" for="addn">${t("add_cams")}</label>
       <div class="row addrow"><input class="input grow" id="addn" type="number" inputmode="numeric" min="1" max="200" value="10"><button class="btn sm" id="addc">${t("add")}</button></div>
       <hr class="hr">
+      <h3 id="tp-set-l">${t("theme_title")}</h3>
+      <p class="hint" style="margin-top:0">${t("theme_sub")}</p>
+      ${themePickerHTML("tp-set", ev.theme)}
+      <button class="btn sm" id="tp-save" disabled>${t("theme_save")}</button>
+      <hr class="hr">
       <h3>${t("stamp_title")}</h3>
       <p class="hint" style="margin-top:0">${t("stamp_sub")} ${t("stamp_new_only")}</p>
       ${stampPickerHTML("sp-set", ev.stamp_bg, ev.stamp_fg)}
@@ -522,6 +566,9 @@ async function viewHost(code, tab) {
     const picker = stampPicker($("#sp-set"), () => ev.name, saved.stamp_bg, saved.stamp_fg, () => {
       const v = picker.get(); $("#sp-save").disabled = v.stamp_bg === saved.stamp_bg && v.stamp_fg === saved.stamp_fg; });
     $("#sp-save").onclick = () => upd(picker.get());
+    const savedTheme = THEME_IDS.includes(ev.theme) ? ev.theme : DEFAULT_THEME;
+    const tpick = themePicker($("#tp-set"), savedTheme, (k) => { $("#tp-save").disabled = k === savedTheme; });
+    $("#tp-save").onclick = () => upd({ theme: tpick.get() });
     $("#del").onclick = async () => {
       const v = await confirmDialog(t("delete_confirm", { code: ev.code }), { input: "", danger: true });
       if (!v) return;
@@ -555,8 +602,8 @@ async function posterPNG(ev, link) {
   // camera art
   const img = new Image(); img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(art("cameraArt"));
   await img.decode().catch(() => {});
-  x.imageSmoothingEnabled = false; try { x.drawImage(img, W / 2 - 150, 40, 300, 194); } catch {}
-  x.textAlign = "center"; x.fillStyle = P.ink;
+  x.imageSmoothingEnabled = !!P.smooth; try { x.drawImage(img, W / 2 - 150, 40, 300, 194); } catch {}
+  x.textAlign = "center"; x.fillStyle = P.title || P.ink;
   x.font = `900 64px ${P.body}, sans-serif`;
   wrap(x, ev.name, W / 2, 310, W - 120, 72);
   // card
@@ -650,7 +697,7 @@ async function viewGuestEvent(code) {
   let ev;
   try { ev = (await call("event_public", { code })).event; }
   catch (e) { render(shell({ back: "#/", body: `<div class="card"><div class="err-box">${errMsg(e)}</div><a class="btn ghost" href="#/">OK</a></div>` })); return; }
-  applyTheme(ev.theme);
+  applyTheme(ev.theme); rememberTheme(code, ev.theme);
   const blocked = ev.ended ? t("ev_over") : ev.cameras_left <= 0 ? t("no_cams") : "";
   render(shell({ body: `
     <section class="card">
@@ -718,7 +765,7 @@ async function viewCamera(code) {
   code = String(code || "").toUpperCase();
   app.innerHTML = `<div class="cam"><div class="spinner"></div></div>`;
   const st = await guestState(code); if (!st) return;
-  applyTheme(st.event.theme);
+  applyTheme(st.event.theme); rememberTheme(code, st.event.theme);
   let serverLeft = st.guest.shots_left;
   const unreserved = async () => (await pending(code)).filter((i) => !i.photo_id).length;
   let left = serverLeft - (await unreserved());
@@ -733,6 +780,7 @@ async function viewCamera(code) {
         <video id="vid" playsinline webkit-playsinline muted autoplay></video>
         <canvas class="pv" id="pv" aria-hidden="true"></canvas>
         <div class="vf-corners"><i></i><i></i><i></i><i></i></div>
+        ${art("osd")}
         <div class="fbar" id="fbar" role="radiogroup" aria-label="${t("filter")}">
           ${FILTERS.map((f) => `<button type="button" class="fbtn" role="radio" aria-checked="false" data-f="${f.id}"><span class="fdot">${art("filterIcon", f.id)}</span><span class="flbl">${esc(f.label)}</span></button>`).join("")}
         </div>
@@ -748,14 +796,21 @@ async function viewCamera(code) {
           <button class="cbtn" id="flash" aria-label="${t("flash")}" hidden>${art("icon", "flash")}</button>
         </div>
         <button class="shutter" id="shoot" aria-label="Shutter"></button>
-        <div class="side r"><button class="cbtn zbtn" id="zoom" aria-label="${t("zoom")}" hidden><span>1x</span></button><button class="cbtn" id="flip" aria-label="${t("flip")}" hidden>${art("icon", "flip")}</button></div>
+        <div class="side r"><div class="zrock" id="zrock" hidden><button type="button" class="cbtn zside zt" id="zt" aria-label="${t("zoom")} T +">T</button><button class="cbtn zbtn" id="zoom" aria-label="${t("zoom")}" hidden><span>1x</span></button><button type="button" class="cbtn zside zw" id="zw" aria-label="${t("zoom")} W −">W</button></div><button class="cbtn" id="flip" aria-label="${t("flip")}" hidden>${art("icon", "flip")}</button></div>
       </div>
     </div>`;
   const cam = new Camera($("#vid"));
   const shoot = $("#shoot"), vmsg = $("#vmsg");
   let mode = "live", busy = false, alive = true;
-  const setCount = () => { $("#cnt").textContent = String(Math.max(0, left)).padStart(2, "0"); shoot.disabled = left <= 0 || st.event.ended; };
+  const setCount = () => { $("#cnt").textContent = String(Math.max(0, left)).padStart(2, "0"); osdSet("#osd-n", String(Math.max(0, left))); shoot.disabled = left <= 0 || st.event.ended; };
   const showMsg = (html) => { vmsg.hidden = false; vmsg.innerHTML = html; $("#fbar").hidden = true; };
+  // on-screen display drawn by some themes (digicam LCD: battery, shots left, filter, zoom); absent in others
+  const osd = $(".vf-osd");
+  const osdSet = (id, v) => { const e = osd && osd.querySelector(id); if (e) e.textContent = v; };
+  if (osd && navigator.getBattery) navigator.getBattery().then((b) => {
+    const upd = () => { osd.dataset.batt = String(Math.max(1, Math.ceil(b.level * 4))); osd.classList.toggle("chg", !!b.charging); };
+    upd(); b.addEventListener("levelchange", upd); b.addEventListener("chargingchange", upd);
+  }).catch(() => {});
 
   // ---- film filters: live WebGL preview (same look as the baked photo; 2D canvas / raw video fallbacks) + icon buttons ----
   let filterId = localStorage.getItem("sq-cam-filter"); if (!FILTERS.some((f) => f.id === filterId)) filterId = DEFAULT_FILTER;
@@ -767,19 +822,31 @@ async function viewCamera(code) {
     filterId = id;
     try { localStorage.setItem("sq-cam-filter", id); } catch {}
     $$(".fbtn").forEach((b) => { const on = b.dataset.f === id; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
+    osdSet("#osd-f", (FILTERS.find((f) => f.id === id) || FILTERS[0]).label);
   };
   const nextLeak = () => { leak = newLeak(); };
   $$(".fbtn").forEach((b) => { b.onclick = () => setFilter(b.dataset.f); });
 
   // ---- zoom (.5x ultra-wide / 1x main / 2x) ----
-  const zb = $("#zoom"); let zbusy = false;
+  const zb = $("#zoom"), zr = $("#zrock"); let zbusy = false;
   const fmtZ = (z) => (z === 0.5 ? ".5" : String(z)) + "x";
-  const updZoom = () => { const z = cam.zooms(); zb.hidden = !z.length || mode !== "live"; zb.querySelector("span").textContent = fmtZ(cam.zoom); zb.classList.toggle("on", cam.zoom !== 1); zb.dataset.z = cam.zoom; };
-  zb.onclick = async () => {
-    if (zbusy || busy) return; zbusy = true; zb.classList.add("busy");
-    try { await cam.setZoom(cam.nextZoom()); } catch { try { await cam.start("environment"); } catch {} }
-    finally { zbusy = false; zb.classList.remove("busy"); updZoom(); $("#flash").hidden = !cam.hasTorch; }
+  const updZoom = () => {
+    const z = cam.zooms(); zb.hidden = zr.hidden = !z.length || mode !== "live";
+    zb.querySelector("span").textContent = fmtZ(cam.zoom); zb.classList.toggle("on", cam.zoom !== 1); zb.dataset.z = cam.zoom;
+    // W/T rocker (digicam): the end it cannot go further on is dimmed; the LCD shows the zoom value + a W━T bar
+    const i = z.indexOf(cam.zoom); $("#zw").disabled = i <= 0; $("#zt").disabled = i < 0 || i >= z.length - 1;
+    osdSet("#osd-z", (cam.zoom === 0.5 ? "0.5" : cam.zoom.toFixed(1)) + "x");
+    const k = osd && osd.querySelector("#osd-zk"); if (k) k.style.left = (z.length > 1 ? Math.max(0, i) / (z.length - 1) * 100 : 0) + "%";
   };
+  const zoomTo = async (target) => {
+    if (zbusy || busy || target === cam.zoom) return; zbusy = true; zb.classList.add("busy"); zr.classList.add("busy");
+    try { await cam.setZoom(target); } catch { try { await cam.start("environment"); } catch {} }
+    finally { zbusy = false; zb.classList.remove("busy"); zr.classList.remove("busy"); updZoom(); $("#flash").hidden = !cam.hasTorch; }
+  };
+  zb.onclick = () => zoomTo(cam.nextZoom());
+  const zstep = (d) => { const z = cam.zooms(), i = z.indexOf(cam.zoom), j = Math.min(z.length - 1, Math.max(0, (i < 0 ? z.indexOf(1) : i) + d)); if (z[j] !== undefined) zoomTo(z[j]); };
+  $("#zt").onclick = () => zstep(1);
+  $("#zw").onclick = () => zstep(-1);
   const updQ = async (extra) => {
     const n = (await pending(code)).length; const q = $("#qstat"); if (!q) return;
     if (n) { q.hidden = false; q.textContent = navigator.onLine ? t("uploading", { n }) : t("offline_q", { n }); }
@@ -816,7 +883,7 @@ async function viewCamera(code) {
     }
   }
   let flashOn = false;
-  $("#flash").onclick = () => { flashOn = !flashOn; $("#flash").classList.toggle("on", flashOn); };
+  $("#flash").onclick = () => { flashOn = !flashOn; $("#flash").classList.toggle("on", flashOn); osd?.classList.toggle("flash-on", flashOn); };
   $("#flip").onclick = () => { if (!zbusy) startLive(cam.facing === "environment" ? "user" : "environment"); };
 
   async function took(blobs) {
@@ -830,6 +897,7 @@ async function viewCamera(code) {
     if (mode === "native") { $("#native").click(); return; }
     if (mode !== "live" || zbusy) return;
     busy = true; shoot.disabled = true;
+    if (osd) { osd.classList.add("af-lock"); setTimeout(() => osd.classList.remove("af-lock"), 900); } // focus brackets lock green
     try {
       if (flashOn && cam.hasTorch) { await cam.setTorch(true); await new Promise((r) => setTimeout(r, 350)); }
       preview.stop(); // free the main thread + GPU for the bake (the viewfinder holds the last frame, like a shutter)
@@ -880,7 +948,7 @@ async function viewRoll(code) {
   code = String(code || "").toUpperCase();
   render(shell({ hero: "small", body: spinner() }));
   const st = await guestState(code); if (!st) return;
-  applyTheme(st.event.theme);
+  applyTheme(st.event.theme); rememberTheme(code, st.event.theme);
   const q = await pending(code);
   const ev = st.event;
   const done = st.photos.filter((p) => p.status === "done");

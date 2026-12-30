@@ -181,3 +181,24 @@ export function logo(a = "Snap", b = "Quest") {
 export const poster = {
   bg: "#6fc0f0", band: "#bfe6fb", card: "#fdfbf4", ink: K, accent: "#ffd93b", font: "SQPixel", body: "SQBody",
 };
+
+// camera viewfinder on-screen display: none in the pixel theme (counter lives on the camera top)
+export const osd = () => "";
+
+// mini preview for the host's theme picker (self-contained colours: shown whatever theme the page has)
+export function themeThumb() {
+  const c = canvas(60, 40, "tp-svg");
+  ["#6fc0f0", "#8ccef4", "#acdef9"].forEach((b, i) => c.r(0, i * 6, 60, 6, b));
+  c.circle(8, 6, 3.5, "#ffd93b");
+  c.r(42, 4, 10, 2, "#fff").r(40, 6, 14, 2, "#fff");
+  for (let x = 0; x < 60; x++) { const h = Math.round(5 + 2 * Math.sin(x / 4) + (Math.abs(x - 36) < 10 ? 8 - Math.abs(x - 36) * 0.8 : 0)); c.r(x, 18 - h + 4, 1, h, x % 9 < 5 ? "#6c7fa8" : "#3f9a52"); }
+  c.r(0, 18, 60, 22, "#6b6f86");
+  for (let x = 0; x < 60; x += 8) c.r(x, 18, 1, 22, "#5d6178");
+  // cream card with thick outline, heading bar + yellow chunky button
+  c.r(9, 15, 42, 23, K).r(10, 16, 40, 21, "#fdfbf4");
+  c.r(13, 19, 22, 3, K).r(13, 24, 30, 2, "#8b8da0");
+  c.r(13, 29, 34, 6, K).r(14, 30, 32, 4, "#ffd93b").r(14, 33, 32, 1, "#e0b21f");
+  // tiny pixel camera on the card corner
+  c.r(39, 9, 14, 9, K).r(40, 10, 12, 3, "#ffd93b").r(40, 13, 12, 4, "#2a2a40").circle(46, 13.5, 2.6, K).circle(46, 13.5, 1.6, "#3a7bd5");
+  return c.svg('preserveAspectRatio="xMidYMid slice"');
+}

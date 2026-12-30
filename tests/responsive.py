@@ -26,6 +26,7 @@ os.makedirs(OUT, exist_ok=True)
 PORT = int(os.environ.get("RSP_PORT", "8093"))
 BASE = f"http://localhost:{PORT}/"
 API = "https://luyyfrhhjiczvugkjblq.supabase.co/functions/v1/api"
+THEME = os.environ.get("RSP_THEME", "pixel")  # v1.0.13: event theme of every mocked event (pixel | digicam)
 
 AND_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
 IOS_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1"
@@ -57,7 +58,7 @@ def ev(code, name, ended=False, reveal="after", developed=None, date=today, cams
     ends = NOW - timedelta(hours=2) if ended else NOW + timedelta(hours=6)
     dev = ended or reveal == "instant" if developed is None else developed
     return dict(code=code, name=name, event_date=str(date), ends_at=iso(ends), closed_at=iso(ends) if ended else None,
-                cameras=cams, cameras_used=used, cameras_left=max(0, cams - used), shots=shots, reveal=reveal, theme="pixel",
+                cameras=cams, cameras_used=used, cameras_left=max(0, cams - used), shots=shots, reveal=reveal, theme=THEME,
                 ended=ended, reveal_at=iso(ends), developed=dev, photos=photos, created_at=iso(NOW - timedelta(days=3)))
 
 EVENTS = [
@@ -190,7 +191,7 @@ CHECK_JS = r"""
     }
   }
   // flex/grid siblings overlapping each other
-  document.querySelectorAll('.row, .btngrid, .guest-h, .mbar, .cam-top, .cam-deck, .tabs, .stats, .seg, .stepper, .topbar, .swatches, .sp-row, .stamp-prev, .selbar, .sel-btns, .galbar').forEach(c => {
+  document.querySelectorAll('.row, .btngrid, .guest-h, .mbar, .cam-top, .cam-deck, .tabs, .stats, .seg, .stepper, .topbar, .swatches, .sp-row, .stamp-prev, .selbar, .sel-btns, .galbar, .theme-pick, .zrock, .osd-top, .osd-sub').forEach(c => {
     if (!vis(c)) return;
     const k = [...c.children].filter(vis).map(e => [e, e.getBoundingClientRect()]);
     for (let i = 0; i < k.length; i++) for (let j = i + 1; j < k.length; j++) {
@@ -218,10 +219,12 @@ def session_json():
 
 def prep(page, auth=True, lang="ms", deny=False):
     page.goto("about:blank"); page.goto(BASE + "favicon-none.html")
-    page.evaluate("""([s, auth, lang, deny]) => { localStorage.clear(); localStorage.setItem('sq_lang', lang);
+    page.evaluate("""([s, auth, lang, deny, theme]) => { localStorage.clear(); localStorage.setItem('sq_lang', lang);
         if (auth) localStorage.setItem('sq_auth', s);
         for (const c of ['CAM001','GDEV01','GDONE1']) localStorage.setItem('sq_g_' + c, 'tok:' + c);
-        if (deny) localStorage.setItem('sqtest_deny', '1'); }""", [session_json(), auth, lang, deny])
+        if (deny) localStorage.setItem('sqtest_deny', '1');
+        // guests who already opened an event's page remember its theme (recovery page for that code)
+        localStorage.setItem('sq_theme_ABC123', theme); }""", [session_json(), auth, lang, deny, THEME])
 
 def go(page, hash, sel, auth=True, lang="ms", deny=False, wait=500):
     prep(page, auth, lang, deny)
@@ -240,6 +243,11 @@ def s_selconfirm(page):
     s_select(page); page.click("#seldel"); page.wait_for_selector(".dialog .dlg-note"); page.wait_for_timeout(200)
 def s_viewerdel(page):
     s_viewer(page); page.click("#vdel"); page.wait_for_selector(".dialog"); page.wait_for_timeout(200)
+def s_themepick(page):  # v1.0.13: theme picker in the new event form, Digicam picked
+    go(page, "#/new", "#tp-new"); page.click("#tp-new [data-tid=digicam]"); page.locator("#tp-new").scroll_into_view_if_needed(); page.wait_for_timeout(200)
+def s_camflash(page):  # camera with the flash toggle on (OSD flash icon in digicam)
+    go(page, "#/e/CAM001/cam", "#shoot", auth=False, wait=1500)
+    page.evaluate("() => { const f = document.querySelector('#flash'); f.hidden = false; f.click(); }"); page.wait_for_timeout(200)
 def s_newkbd(page):  # name input focused (keyboard): field must stay visible
     go(page, "#/new", "#f-new"); page.fill("#n", LONG); page.focus("#shots")
 
@@ -270,6 +278,8 @@ SCREENS = [
     ("25-select-confirm", s_selconfirm),
     ("26-viewer-delete", s_viewerdel),
     ("27-select-mode-en", lambda p: s_select(p, "en")),
+    ("28-theme-picker", s_themepick),
+    ("29-camera-flash-on", s_camflash),
 ]
 
 DENY_JS = """try { if (localStorage.getItem('sqtest_deny') === '1' && navigator.mediaDevices) {
@@ -299,7 +309,7 @@ def main():
                 try:
                     fn(page)
                     res = page.evaluate(CHECK_JS)
-                    page.screenshot(path=os.path.join(OUT, vname, sname + ".png"), full_page=not sname.startswith(("05", "06", "16", "18", "25", "26")))
+                    page.screenshot(path=os.path.join(OUT, vname, sname + ".png"), full_page=not sname.startswith(("05", "06", "16", "18", "25", "26", "28", "29")))
                 except Exception as e:
                     res = {"error": str(e).split("\n")[0]}
                 report[sname] = res
