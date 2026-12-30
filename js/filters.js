@@ -246,7 +246,7 @@ function drawLcd(ctx, t, cap) {
 export function stampFit(ctx, w, h, stamp, ref) {
   const sp = stampSpec(stamp); if (!sp) return null;
   const S = ref ? ref.S : Math.min(w, h), L = ref ? ref.L : Math.max(w, h);
-  const cap0 = S * 0.032, left = S * 0.045, bottom = S * 0.11;
+  const cap0 = S * 0.0224, left = S * 0.045, bottom = S * 0.11;
   const maxLen = Math.max(cap0 * 6, Math.min(L * 0.7, h - bottom - S * 0.04));
   let name = sp.name, t = join(name, sp.date), cap = cap0, len = measure(ctx, t, cap);
   if (len > maxLen) { cap = Math.max(cap0 * 0.6, cap0 * maxLen / len); len = measure(ctx, t, cap); }
