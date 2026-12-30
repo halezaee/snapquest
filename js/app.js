@@ -2,7 +2,7 @@ import { t, getLang, setLang, fmtDateTime, fmtTime, fmtDate } from "./i18n.js";
 import { applyTheme, art, artOf, THEME_IDS, DEFAULT_THEME, cachedTheme, rememberTheme } from "./theme.js";
 import { sb, call, currentUser, displayName, toEmail, guestToken, setGuestToken, clearGuestToken } from "./api.js";
 import { Camera, fromFile, isTouch, click } from "./camera.js";
-import { FILTERS, DEFAULT_FILTER, newLeak, loadStampFonts, stampChip, contrast, STAMP_BG, STAMP_FG, hexOK } from "./filters.js";
+import { FILTERS, DEFAULT_FILTER, newLeak, loadStampFonts } from "./filters.js";
 import { Preview } from "./preview.js";
 import { enqueue, pending, flush } from "./queue.js";
 import { PUBLIC_BASE, SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
@@ -259,49 +259,6 @@ async function viewEvents() {
   $("#logout").addEventListener("click", async () => { await sb.auth.signOut(); location.hash = "#/"; });
 }
 
-// ---------- event-name stamp colours (host: new event form + Settings tab) ----------
-const STAMP_COLORS = [["white", "#ffffff"], ["black", "#111111"], ["cream", "#f6ecd2"], ["yellow", "#ffd93b"], ["orange", "#ff8a1f"],
-  ["red", "#e8352c"], ["pink", "#ff7eb6"], ["blue", "#2f6fe0"], ["green", "#2fae5b"]];
-function stampPickerHTML(id, bg, fg) {
-  bg = hexOK(bg) ? bg.toLowerCase() : STAMP_BG; fg = hexOK(fg) ? fg.toLowerCase() : STAMP_FG;
-  const row = (key, cur) => {
-    const preset = STAMP_COLORS.some(([, c]) => c === cur);
-    return `<div class="lbl sublbl" id="${id}-${key}-l">${t("stamp_" + key)}</div>
-      <div class="swatches" role="radiogroup" aria-labelledby="${id}-${key}-l" data-key="${key}">
-        ${STAMP_COLORS.map(([n, c]) => `<button type="button" class="sw" role="radio" data-c="${c}" aria-checked="${c === cur}" aria-label="${t("col_" + n)}" title="${t("col_" + n)}" style="--c:${c}"></button>`).join("")}
-        <label class="sw sw-custom ${preset ? "" : "on"}" title="${t("stamp_custom")}" style="--c:${preset ? "transparent" : cur}"><input type="color" value="${cur}" aria-label="${t("stamp_custom")}"><span aria-hidden="true">+</span></label>
-      </div>`;
-  };
-  return `<div class="stamp-pick" id="${id}">
-    <div class="stamp-prev" aria-hidden="true">${FILTERS.map((f) => `<div class="sp-row"><span class="sp-f">${esc(f.label)}</span><canvas data-f="${f.id}"></canvas></div>`).join("")}</div>
-    ${row("bg", bg)}${row("fg", fg)}
-    <div class="warn-box" id="${id}-warn" role="status" hidden>${t("stamp_low")}</div>
-  </div>`;
-}
-// wires the picker; getName() = the event name to preview. Returns { get(): { stamp_bg, stamp_fg } }
-function stampPicker(root, getName, bg, fg, onChange) {
-  const cur = { bg: hexOK(bg) ? bg.toLowerCase() : STAMP_BG, fg: hexOK(fg) ? fg.toLowerCase() : STAMP_FG };
-  const draw = () => {
-    const name = (getName() || "").trim() || "SnapQuest";
-    $$(".stamp-prev canvas", root).forEach((c) => stampChip(c, c.dataset.f, { name, bg: cur.bg, fg: cur.fg }, 15, Math.min(devicePixelRatio || 1, 3)));
-    $(".warn-box", root).hidden = contrast(cur.bg, cur.fg) >= 3;
-  };
-  const set = (key, c) => {
-    cur[key] = c.toLowerCase();
-    const grp = $(`.swatches[data-key=${key}]`, root), preset = STAMP_COLORS.some(([, x]) => x === cur[key]);
-    $$(".sw[data-c]", grp).forEach((b) => b.setAttribute("aria-checked", String(b.dataset.c === cur[key])));
-    const cu = $(".sw-custom", grp); cu.classList.toggle("on", !preset); cu.style.setProperty("--c", preset ? "transparent" : cur[key]);
-    draw(); onChange?.();
-  };
-  $$(".swatches", root).forEach((grp) => {
-    const key = grp.dataset.key;
-    $$(".sw[data-c]", grp).forEach((b) => b.addEventListener("click", () => set(key, b.dataset.c)));
-    const inp = $("input[type=color]", grp); inp.addEventListener("input", () => set(key, inp.value)); inp.addEventListener("change", () => set(key, inp.value));
-  });
-  draw(); loadStampFonts().then(draw, () => {});
-  return { get: () => ({ stamp_bg: cur.bg, stamp_fg: cur.fg }), redraw: draw };
-}
-
 // ---------- event theme picker (v1.0.13; host: new event form + Settings tab) ----------
 // Two cards with a mini preview drawn by each theme itself, whatever theme the page currently shows.
 function themePickerHTML(id, cur) {
@@ -362,9 +319,6 @@ async function viewCreate() {
         <label class="lbl" id="tp-new-l">${t("theme_title")}</label>
         <p class="hint" style="margin-top:0">${t("theme_sub")}</p>
         ${themePickerHTML("tp-new", DEFAULT_THEME)}
-        <label class="lbl">${t("stamp_title")}</label>
-        <p class="hint" style="margin-top:0">${t("stamp_sub")}</p>
-        ${stampPickerHTML("sp-new", STAMP_BG, STAMP_FG)}
         <div id="c-err"></div>
         <div style="height:18px"></div>
         <button class="btn" id="c-go">${t("create_btn")}</button>
@@ -373,16 +327,14 @@ async function viewCreate() {
   $$("[data-step]").forEach((b) => b.addEventListener("click", () => {
     const i = $("#" + b.dataset.for); const v = Math.min(+i.max, Math.max(+i.min, (+i.value || 0) + +b.dataset.step)); i.value = v;
   }));
-  const picker = stampPicker($("#sp-new"), () => $("#n").value, STAMP_BG, STAMP_FG);
   const tpick = themePicker($("#tp-new"), DEFAULT_THEME);
-  $("#n").addEventListener("input", () => picker.redraw());
   $("#f-new").addEventListener("submit", async (e) => {
     e.preventDefault();
     const go = $("#c-go"); go.disabled = true; go.textContent = t("creating");
     try {
       const r = await call("create_event", {
         name: $("#n").value, event_date: $("#d").value, end_time: $("#et").value, end_next_day: $("#nd").checked,
-        cameras: +$("#cams").value, shots: +$("#shots").value, reveal: $("input[name=rv]:checked").value, theme: tpick.get(), ...picker.get(),
+        cameras: +$("#cams").value, shots: +$("#shots").value, reveal: $("input[name=rv]:checked").value, theme: tpick.get(),
       }, { host: true });
       rememberTheme(r.event.code, r.event.theme);
       location.hash = `#/ev/${r.event.code}?new`;
@@ -548,11 +500,6 @@ async function viewHost(code, tab) {
       ${themePickerHTML("tp-set", ev.theme)}
       <button class="btn sm" id="tp-save" disabled>${t("theme_save")}</button>
       <hr class="hr">
-      <h3>${t("stamp_title")}</h3>
-      <p class="hint" style="margin-top:0">${t("stamp_sub")} ${t("stamp_new_only")}</p>
-      ${stampPickerHTML("sp-set", ev.stamp_bg, ev.stamp_fg)}
-      <button class="btn sm" id="sp-save" disabled>${t("stamp_save")}</button>
-      <hr class="hr">
       <button class="btn danger" id="del">${t("delete_ev")}</button>`;
     const upd = async (body) => {
       try { const r = await call("update_event", { code, ...body }, { host: true }); data.event = r.event; await load(); draw(); toast("✓"); }
@@ -562,10 +509,6 @@ async function viewHost(code, tab) {
     $("#reopen")?.addEventListener("click", () => upd({ reopen: true }));
     $$("[data-ext]", el).forEach((b) => b.onclick = () => upd({ extend_minutes: +b.dataset.ext }));
     $("#addc").onclick = () => upd({ add_cameras: +$("#addn").value });
-    const saved = { stamp_bg: hexOK(ev.stamp_bg) ? ev.stamp_bg.toLowerCase() : STAMP_BG, stamp_fg: hexOK(ev.stamp_fg) ? ev.stamp_fg.toLowerCase() : STAMP_FG };
-    const picker = stampPicker($("#sp-set"), () => ev.name, saved.stamp_bg, saved.stamp_fg, () => {
-      const v = picker.get(); $("#sp-save").disabled = v.stamp_bg === saved.stamp_bg && v.stamp_fg === saved.stamp_fg; });
-    $("#sp-save").onclick = () => upd(picker.get());
     const savedTheme = THEME_IDS.includes(ev.theme) ? ev.theme : DEFAULT_THEME;
     const tpick = themePicker($("#tp-set"), savedTheme, (k) => { $("#tp-save").disabled = k === savedTheme; });
     $("#tp-save").onclick = () => upd({ theme: tpick.get() });
@@ -815,9 +758,9 @@ async function viewCamera(code) {
   // ---- film filters: live WebGL preview (same look as the baked photo; 2D canvas / raw video fallbacks) + icon buttons ----
   let filterId = localStorage.getItem("sq-cam-filter"); if (!FILTERS.some((f) => f.id === filterId)) filterId = DEFAULT_FILTER;
   let leak = newLeak();
-  const stamp = { name: st.event.name, bg: st.event.stamp_bg, fg: st.event.stamp_fg }; // event-name stamp in the host's colours (v1.0.11)
+  const stamp = { name: st.event.name, date: st.event.event_date }; // v1.0.14: "NAME - DD.MM.YYYY" orange LCD stamp, every filter
   const preview = new Preview($("#vid"), $("#pv"), $(".viewfinder"), () => ({ filterId, leak, zoom: cam.digital || 1, mirror: cam.facing === "user", stamp }));
-  loadStampFonts().catch(() => {}); // the event-name stamp fonts (cached by the service worker)
+  loadStampFonts().catch(() => {}); // the LCD stamp font (cached by the service worker)
   const setFilter = (id) => {
     filterId = id;
     try { localStorage.setItem("sq-cam-filter", id); } catch {}

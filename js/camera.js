@@ -203,7 +203,7 @@ function drawTo(src, sw, sh, edge, mirror, zoom = 1) {
 const toBlob = (c, q) => new Promise((r, j) => c.toBlob((b) => (b ? r(b) : j(new Error("encode"))), "image/jpeg", q));
 
 export async function compress(src, sw, sh, mirror = false, zoom = 1, filterId = null, leak = null, stamp = null) {
-  if (filterId && stamp) await stampFonts(); // never bake the event-name stamp in a fallback font if the real one can load
+  if (filterId && stamp) await stampFonts(); // never bake the event stamp in a fallback font if the LCD font can load
   const big = drawTo(src, sw, sh, FULL_EDGE, mirror, zoom);
   if (filterId) bake(big, filterId, leak, stamp);
   const full = await toBlob(big, 0.86);

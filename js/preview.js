@@ -5,7 +5,7 @@
 //     fragment shader that does the SAME look as the baked photo: filters.js colour matrix -> tone LUT (the exact
 //     per-filter table, as a 256x1 texture) -> overlay grain (hash noise, new seed every frame) -> vignette (multiply)
 //     -> Dazz light leak (screen; the fxLayers canvases of the leak the next photo gets, uploaded as textures)
-//     -> event-name stamp (v1.0.10; v1.0.11 boxed in the event colours: filters.js stampLayer canvas drawn in PHOTO coordinates, mapped onto the part of the
+//     -> event stamp (v1.0.14: orange LCD "NAME - DD.MM.YYYY", glow, no box; filters.js stampLayer canvas drawn in PHOTO coordinates, mapped onto the part of the
 //     photo the viewfinder shows, so it sits exactly where the saved photo will have it). Vivid's RGB fringing = 3 taps.
 //     Cover-fit, 2x digital crop and the front-camera mirror are texture coordinates. Canvas = viewfinder CSS size x
 //     min(devicePixelRatio, 2). No per-frame readback (one tiny sanity readback at frame 12: a black GL image while
@@ -158,11 +158,11 @@ export class Preview {
   stampMap(W, H, st, sx, sy, sw, sh, vw, vh) {
     const z = st.zoom || 1, k = W / sw; // viewfinder px per video px
     const S = Math.min(vw, vh) / z * k, L = Math.max(vw, vh) / z * k;
-    const sp = stampSpec(st.stamp); // { name, bg, fg } (v1.0.11: boxed, event colours)
-    const key = `${st.filterId}|${sp ? sp.name + "|" + sp.bg + "|" + sp.fg : ""}|${W}x${H}|${Math.round(S)}x${Math.round(L)}|${stampFontsReady()}`;
+    const sp = stampSpec(st.stamp); // { name, date } (v1.0.14: one LCD style on every filter)
+    const key = `${sp ? sp.name + "|" + sp.date : ""}|${W}x${H}|${Math.round(S)}x${Math.round(L)}|${stampFontsReady()}`;
     if (key !== this.stampCanvasKey) {
-      this.stampCanvas = sp ? stampLayer(st.filterId, sp, W, H, S, L) : null;
-      this.stampCanvasKey = key; this.setData("stamp", this.stampCanvas ? sp.name : ""); this.setData("stampColors", this.stampCanvas ? sp.bg + "|" + sp.fg : "");
+      this.stampCanvas = sp ? stampLayer(sp, W, H, S, L) : null;
+      this.stampCanvasKey = key; this.setData("stamp", this.stampCanvas ? (sp.name && sp.date ? sp.name + " - " + sp.date : sp.name || sp.date) : "");
     }
     return { key, canvas: this.stampCanvas, xf: [0, 0, 1, 1] };
   }

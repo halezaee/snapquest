@@ -213,11 +213,7 @@
 :root[data-theme="digicam"] .bar { border: 1px solid #39414c; background: #0b1c44; border-radius: 4px; }
 :root[data-theme="digicam"] .bar i { background: linear-gradient(180deg, #bff3ff, #5fc8ef); }
 :root[data-theme="digicam"] .err-box { border: 1px solid #6e1511; }
-:root[data-theme="digicam"] .warn-box { border: 1px solid #8a5a10; }
 :root[data-theme="digicam"] .spinner { border-radius: 50%; background: none; border: 4px solid #c3c9d0; border-top-color: var(--accent); animation: spin .8s linear infinite; }
-:root[data-theme="digicam"] .sw { border: 1px solid #39414c; box-shadow: 0 2px 0 #6b737e; }
-:root[data-theme="digicam"] .stamp-prev { border: 1px solid #39414c; }
-:root[data-theme="digicam"] .sp-f { font-size: 13px; }
 :root[data-theme="digicam"] .tp-card { box-shadow: inset 0 1px 0 #fff, 0 3px 8px rgba(0, 0, 0, .18); }
 :root[data-theme="digicam"] .tp-card[aria-checked="true"] { background: linear-gradient(180deg, #2c6fd6, #1d5fc4 55%, #174fa6); color: #fff; box-shadow: 0 0 0 3px var(--card), 0 0 0 6px #0f3a80; }
 :root[data-theme="digicam"] .tp-card[aria-checked="true"] .tp-txt small { color: #e2ecff; }

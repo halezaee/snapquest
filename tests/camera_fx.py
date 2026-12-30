@@ -1,4 +1,4 @@
-"""SnapQuest camera test (v1.0.11: boxed event-name stamp in the event's colours; v1.0.10: fitted Dazz / Kodak-style Vivid looks + event-name stamp; v1.0.8): WebGL live preview (2D canvas + raw fallbacks) + film filters (preview vs baked JPEG), lens zoom, no page zoom.
+"""SnapQuest camera test (v1.0.14: one orange LCD stamp "NAME - DD.MM.YYYY" with glow, no box, on every filter; v1.0.11: boxed stamp; v1.0.10: fitted Dazz / Kodak-style Vivid looks + event-name stamp; v1.0.8): WebGL live preview (2D canvas + raw fallbacks) + film filters (preview vs baked JPEG), lens zoom, no page zoom.
 Headless Chromium (default) or WebKit (ENGINE=webkit, closest to iOS Safari) with a fake camera, mocked API + storage.
 
   python3 camera_fx.py            -> screenshots in ../../screenshots/v108-<engine>/, report.json there
@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__)); APP = os.path.dirname(HERE)
 ENGINE = os.environ.get("ENGINE", "chromium"); PART = os.environ.get("FX_PART", "all")
 THEME = os.environ.get("FX_THEME", "pixel")  # v1.0.13: event theme of the mocked event (pixel | digicam)
-OUT = os.path.join(APP, "..", "screenshots", "v113-" + ENGINE + ("" if THEME == "pixel" else "-" + THEME)); os.makedirs(OUT, exist_ok=True)
+OUT = os.path.join(APP, "..", "screenshots", "v114-" + ENGINE + ("" if THEME == "pixel" else "-" + THEME)); os.makedirs(OUT, exist_ok=True)
 GLFPS = 20  # headless = software GL (SwiftShader / WebKit software compositing): the compositor, not our code, caps rAF here
 PORT = int(os.environ.get("FX_PORT", "8131")); BASE = f"http://localhost:{PORT}/"
 SB = "https://luyyfrhhjiczvugkjblq.supabase.co"; API = SB + "/functions/v1/api"
@@ -33,12 +33,15 @@ def ok(name, cond, info=""):
 # ---------- mocked backend ----------
 UPLOADS = []; SHOTS = []
 CORS = {"access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET,POST,PUT,OPTIONS"}
-EV_BG, EV_FG = "#2f6fe0", "#ffd93b"  # the mocked event's stamp colours (blue box, yellow text) -> bake + preview must use them
+EV_NAME = "Majlis Ujian Kamera"  # v1.0.14: the stamp = "MAJLIS UJIAN KAMERA - DD.MM.YYYY" (mocked event date)
+from datetime import date as _d
+EV_DATE = str(_d.today())
+EV_STAMP = EV_NAME.upper() + " - " + ".".join(reversed(EV_DATE.split("-")))
 def guest_me():
     from datetime import datetime, timedelta, timezone
     now = datetime.now(timezone.utc); iso = lambda d: d.isoformat().replace("+00:00", "Z")
-    e = dict(code="CAM001", name="Majlis Ujian Kamera", event_date=str(now.date()), ends_at=iso(now + timedelta(hours=5)), closed_at=None,
-             cameras=10, cameras_used=2, cameras_left=8, shots=24, reveal="instant", theme=THEME, stamp_bg=EV_BG, stamp_fg=EV_FG, ended=False, reveal_at=iso(now), developed=True)
+    e = dict(code="CAM001", name=EV_NAME, event_date=EV_DATE, ends_at=iso(now + timedelta(hours=5)), closed_at=None,
+             cameras=10, cameras_used=2, cameras_left=8, shots=24, reveal="instant", theme=THEME, ended=False, reveal_at=iso(now), developed=True)
     return dict(event=e, guest=dict(name="Hale", recovery_code="KLMN3456", shots_used=0, shots_left=24), photos=[])
 FS_RE = re.compile(r"(font-size\s*:\s*)([^;\"}]+)")
 def scale_fs(text, f):
@@ -148,12 +151,13 @@ def lab_chroma(a):  # mean CIELAB chroma (sRGB, D65)
     X = c @ np.array([0.4124, 0.3576, 0.1805]) / 0.95047; Y = c @ np.array([0.2126, 0.7152, 0.0722]); Z = c @ np.array([0.0193, 0.1192, 0.9505]) / 1.08883
     f = lambda t: np.where(t > 0.008856, np.cbrt(t), 7.787 * t + 16 / 116)
     A = 500 * (f(X) - f(Y)); B = 200 * (f(Y) - f(Z)); return float(np.hypot(A, B).mean())
-def stamp_mask(img):  # pixels of the event-name stamp (v1.0.11: solid blue box of the mocked event, bottom-left) incl. its edges
+def orange(a):  # the stamp's orange LCD segments + glow (#ffa53c, glow rgb(255,84,16))
+    return (a[..., 0] > 170) & (a[..., 0] - a[..., 2] > 70) & (a[..., 1] < a[..., 0] - 20)
+def stamp_mask(img):  # pixels of the event stamp (v1.0.14: orange LCD text + glow along the bottom-left edge) incl. its glow
     a = np.asarray(img.convert("RGB")).astype(np.float32); H, W, _ = a.shape
-    st = ((np.abs(a[..., 0] - 0x2f) + np.abs(a[..., 1] - 0x6f) + np.abs(a[..., 2] - 0xe0)) < 70)
-    st[:int(H * 0.3)] = False; st[:, int(W * 0.16):] = False
-    if st.any():  # the whole rectangle the box spans (text inside included), plus 4 px of anti-aliasing
-        ys, xs = np.nonzero(st); st[max(0, ys.min() - 4):ys.max() + 5, max(0, xs.min() - 4):xs.max() + 5] = True
+    st = orange(a); st[:int(H * 0.2)] = False; st[:, int(W * 0.14):] = False
+    if st.sum() > 30:  # the whole strip the text spans, plus the glow
+        ys, xs = np.nonzero(st); pd = max(6, int(min(H, W) * 0.02)); st[max(0, ys.min() - pd):ys.max() + pd, max(0, xs.min() - pd):xs.max() + pd] = True
     return st
 def stamp_union(imgs):
     ms = [stamp_mask(i) for i in imgs if i is not None]; return functools.reduce(np.logical_or, ms) if ms else None
@@ -225,7 +229,7 @@ PV_CORR_JS = r"""([z, mirror]) => { const v = document.querySelector('#vid'), pv
   let ab = 0, aa = 0, bb = 0; for (let i = 0; i < ref.length; i++) { ab += ref[i] * got[i]; aa += ref[i] ** 2; bb += got[i] ** 2; } return ab / Math.sqrt(aa * bb || 1); }"""
 # WebGL preview vs the CPU pipeline (filters.js shadePixels with grain off + fxLayers, same leak, same crop/mirror) on the
 # current frame: per-channel 8x8 block means (grain is zero-mean), bottom 15% skipped (moving stripes in the fake scene)
-EXACT_JS = r"""async (mirror) => { const F = await import('./js/filters.js'); const v = document.querySelector('#vid'), pv = document.querySelector('#pv');
+EXACT_JS = r"""async ([mirror, stamp]) => { const F = await import('./js/filters.js'); const v = document.querySelector('#vid'), pv = document.querySelector('#pv');
   const W = pv.width, H = pv.height, f = pv.dataset.f, zoom = +pv.dataset.zoom || 1, parts = (pv.dataset.layers || '').split('|');
   const leak = parts.length > 2 && parts.slice(2).join('|') ? JSON.parse(parts.slice(2).join('|')) : null;
   const r = document.createElement('canvas'); r.width = W; r.height = H; const g = r.getContext('2d', { willReadFrequently: true });
@@ -234,7 +238,7 @@ EXACT_JS = r"""async (mirror) => { const F = await import('./js/filters.js'); co
   const vw = v.videoWidth, vh = v.videoHeight, s = Math.max(W / vw, H / vh) * zoom, sw = Math.min(vw, W / s), sh = Math.min(vh, H / s);
   g.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? W : 0, 0); g.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H); g.setTransform(1, 0, 0, 1, 0, 0);
   const im = g.getImageData(0, 0, W, H); F.shadePixels(im.data, W, H, f, () => 0); g.putImageData(im, 0, 0); F.drawLayers(g, F.fxLayers(f, leak, W, H), W, H);
-  const sc = (pv.dataset.stampColors || '|').split('|'), k = W / sw, sl = pv.dataset.stamp ? F.stampLayer(f, { name: pv.dataset.stamp, bg: sc[0], fg: sc[1] }, W, H, Math.min(vw, vh) / zoom * k, Math.max(vw, vh) / zoom * k) : null; if (sl) g.drawImage(sl, 0, 0);
+  const k = W / sw, sl = pv.dataset.stamp ? F.stampLayer(stamp, W, H, Math.min(vw, vh) / zoom * k, Math.max(vw, vh) / zoom * k) : null; if (sl) g.drawImage(sl, 0, 0);
   const a = g.getImageData(0, 0, W, H).data, B = 8, d = []; let sum = 0;
   for (let by = 0; by + B <= H * 0.85; by += B) for (let bx = 0; bx + B <= W; bx += B) for (let ch = 0; ch < 3; ch++) {
     let sa = 0, sb = 0; for (let y = by; y < by + B; y++) for (let x = bx; x < bx + B; x++) { const i = (y * W + x) * 4 + ch; sa += a[i]; sb += b[i]; }
@@ -259,27 +263,29 @@ LOOK_JS = r"""async (patches) => { const F = await import('./js/filters.js'); co
   const lp = { side: 0, y: 0.4, ang: -0.6, str: 0.25, r: 1, hot: 0.5 }, mx = (k) => { const c = document.createElement('canvas'); c.width = 200; c.height = 150; F.drawLeak(c.getContext('2d'), 200, 150, lp, k);
     const d = c.getContext('2d').getImageData(0, 0, 200, 150).data; let m = 0; for (let i = 0; i < d.length; i += 4) m = Math.max(m, d[i]); return m; };
   out.leak = { full: mx(1), dazz: mx(F.FILTERS[0].leak), k: F.FILTERS[0].leak };
-  out.fonts = await F.stampFonts(6000); out.fontCheck = ['20px SQLcd', '20px SQHand', '900 20px SQDot'].map((x) => document.fonts.check(x));
-  const hx = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
-  const box = (fid, w, h, stamp) => { // draw on a flat photo; changed pixels = the stamp. Counts box-colour / text-colour pixels.
+  out.fonts = await F.stampFonts(6000); out.fontCheck = ['20px SQLcd'].map((x) => document.fonts.check(x));
+  const box = (w, h, stamp) => { // draw on a flat photo; changed pixels = the stamp (orange LCD + glow)
     const mk = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#556677'; x.fillRect(0, 0, w, h); return c; };
-    const a = mk(), b = mk(); const r = F.drawStamp(b.getContext('2d'), w, h, fid, stamp);
-    const sp = F.stampSpec(stamp), BG = hx(sp.bg), FG = hx(sp.fg), near = (d, i, c) => Math.abs(d[i] - c[0]) + Math.abs(d[i + 1] - c[1]) + Math.abs(d[i + 2] - c[2]) < 30;
+    const a = mk(), b = mk(); const r = F.drawStamp(b.getContext('2d'), w, h, stamp);
     const da = a.getContext('2d').getImageData(0, 0, w, h).data, db = b.getContext('2d').getImageData(0, 0, w, h).data;
-    let x0 = w, y0 = h, x1 = -1, y1 = -1, n = 0, nbg = 0, nfg = 0, R = 0, G = 0, B = 0;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1, n = 0, nor = 0, nwhite = 0, R = 0, G = 0, B = 0; const hist = new Map();
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) > 30) { n++; R += db[i]; G += db[i + 1]; B += db[i + 2];
-      if (near(db, i, BG)) nbg++; else if (near(db, i, FG)) nfg++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
-    return { text: r && r.text, n, nbg, nfg, bg: r && r.bg, fg: r && r.fg, rgb: n ? [R / n, G / n, B / n].map(Math.round) : null, box: [x0 / w, y0 / h, (x1 + 1) / w, (y1 + 1) / h].map((v) => +v.toFixed(4)),
-      rbox: r && r.box, len: r && r.len, L: Math.max(w, h), S: Math.min(w, h), w, h };
+      if (db[i] > 200 && db[i] - db[i + 2] > 90) nor++; if (db[i] > 235 && db[i + 1] > 235 && db[i + 2] > 235) nwhite++;
+      const q = (db[i] >> 4) + ',' + (db[i + 1] >> 4) + ',' + (db[i + 2] >> 4); hist.set(q, (hist.get(q) || 0) + 1);
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+    // "no box": share of the changed rectangle that is changed at all, and of its single most common colour
+    const area = Math.max(1, (x1 - x0 + 1) * (y1 - y0 + 1)), modal = Math.max(0, ...hist.values());
+    return { text: r && r.text, name: r && r.name, date: r && r.date, cap: r && r.cap, n, nor, nwhite, fill: +(n / area).toFixed(3), modal: +(modal / Math.max(1, n)).toFixed(3),
+      rgb: n ? [R / n, G / n, B / n].map(Math.round) : null, box: [x0 / w, y0 / h, (x1 + 1) / w, (y1 + 1) / h].map((v) => +v.toFixed(4)), len: r && r.len, L: Math.max(w, h), S: Math.min(w, h), w, h };
   };
-  out.stamp = {}; const nm = 'Majlis Ujian Kamera', LONG = 'Majlis Perkahwinan Ahmad Zulkifli & Siti Nurhaliza binti Abdullah, Kampung Piasau Kota Belud 2026', cu = (name) => ({ name, bg: '#e8352c', fg: '#f6ecd2' });
-  for (const fid of ['dazz', 'vivid', 'bw']) out.stamp[fid] = { portrait: box(fid, 1200, 1600, nm), landscape: box(fid, 1600, 1200, nm),
-    portraitCustom: box(fid, 1200, 1600, cu(nm)), landscapeCustom: box(fid, 1600, 1200, cu(nm)),
-    long: box(fid, 1200, 1600, LONG), longLand: box(fid, 1600, 1200, cu(LONG)) };
-  out.spec = { str: F.stampSpec('X'), bad: F.stampSpec({ name: 'X', bg: 'red', fg: '#12345' }), up: F.stampSpec({ name: 'X', bg: '#AABBCC', fg: '#00FF00' }) };
-  out.contrast = { bw: +F.contrast('#ffffff', '#111111').toFixed(2), same: +F.contrast('#ffd93b', '#ff8a1f').toFixed(2), wy: +F.contrast('#ffffff', '#ffd93b').toFixed(2) };
-  out.text = { lcd: F.stampText('🎉 Hari Jadi Ñoño 🎂❤️‍🔥 🇲🇾', 'lcd'), dots: F.stampText('🎉 Hari Jadi Ñoño 🎂', 'dots'), hand: F.stampText('🎉 Hari Jadi Ñoño 🎂', 'hand'), onlyEmoji: F.stampText('🎉🎂') };
-  out.emptyStamp = F.drawStamp(document.createElement('canvas').getContext('2d'), 100, 100, 'dazz', '🎉🎂');
+  const nm = { name: 'Majlis Ujian Kamera', date: '2026-12-12' }, LONG = { name: 'Majlis Perkahwinan Ahmad Zulkifli & Siti Nurhaliza binti Abdullah, Kampung Piasau Kota Belud 2026', date: '2026-12-12' };
+  out.stamp = { portrait: box(1200, 1600, nm), landscape: box(1600, 1200, nm), long: box(1200, 1600, LONG), longLand: box(1600, 1200, LONG), xmas: box(1200, 1600, { name: 'Christmas Day', date: '2026-12-12' }) };
+  out.text = { lcd: F.stampText('🎉 Hari Jadi Ñoño & Kawan! 🎂❤️‍🔥 🇲🇾 #1;'), onlyEmoji: F.stampText('🎉🎂'), date: F.stampDate('2026-12-12'), dateTs: F.stampDate('2027-01-05T00:00:00Z'), badDate: F.stampDate('12/12/2026') };
+  out.spec = { str: F.stampSpec('Christmas Day'), full: F.stampSpec({ name: 'Christmas Day', date: '2026-12-12' }), emoji: F.stampSpec({ name: '🎉', date: '2026-12-12' }), none: F.stampSpec({ name: '🎉🎂' }) };
+  out.emptyStamp = F.drawStamp(document.createElement('canvas').getContext('2d'), 100, 100, { name: '🎉🎂' });
+  const fl = F.FILTERS.map((f) => { const c = document.createElement('canvas'); c.width = 600; c.height = 800; const x = c.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#556677'; x.fillRect(0, 0, 600, 800);
+    F.bake(c, f.id, null, nm); const d = x.getImageData(0, 0, 600, 800).data; let o = 0; for (let y = 400; y < 800; y++) for (let xx = 0; xx < 90; xx++) { const i = (y * 600 + xx) * 4; if (d[i] > 200 && d[i] - d[i + 2] > 90) o++; } return [f.id, o]; });
+  out.perFilter = Object.fromEntries(fl);
   return out; }"""
 FPS_JS = """(ms) => new Promise((res) => { const pv = () => document.querySelector('#pv'); const f0 = (pv()._pv || {}).frames || 0; let raf = 0;
   const t0 = performance.now(); const tick = () => { raf++; if (performance.now() - t0 < ms) requestAnimationFrame(tick);
@@ -368,7 +374,7 @@ def main():
                 ok(f"preview {fid} 1x: matches the camera frame", cr > 0.8, round(cr, 3))
             for fid in ["dazz", "vivid", "bw"]:
                 p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(400)
-                ex = p.evaluate(EXACT_JS, False); REPORT.setdefault("gl_vs_cpu", {})[fid + "-1x"] = ex
+                ex = p.evaluate(EXACT_JS, [False, {"name": EV_NAME, "date": EV_DATE}]); REPORT.setdefault("gl_vs_cpu", {})[fid + "-1x"] = ex
                 ok(f"WebGL {fid} 1x = CPU pipeline on the same frame incl. stamp (8x8 block means, grain off in reference)", ex["median"] < 2.5 and ex["p95"] < 8, ex)
             ok("viewport blocks page zoom", "user-scalable=no" in p.get_attribute("meta[name=viewport]", "content") and "maximum-scale=1" in p.get_attribute("meta[name=viewport]", "content"))
             I_base_bake = baseline(p); I_base_prev = preview_plain(p)
@@ -410,44 +416,48 @@ def main():
                     same = lambda a, b, tol: (np.sign(a) == np.sign(b)) or (abs(a) < tol and abs(b) < tol)
                     ok(f"{fid}: preview look matches the baked photo (chroma/warmth shift same direction)", same(d_c_b, d_c_p, 1.0) and same(d_w_b, d_w_p, 5.0),
                        dict(chroma=(round(d_c_p, 2), round(d_c_b, 2)), warm=(round(d_w_p, 1), round(d_w_b, 1))))
-            # stamp: in the baked photo (solid box in the EVENT's colours, bottom-left, untouched by the grade) for every filter, and in the preview
-            def evbox(a):  # pixels close to the mocked event box colour (blue #2f6fe0) / text colour (yellow #ffd93b)
-                bl = (np.abs(a[..., 0] - 0x2f) + np.abs(a[..., 1] - 0x6f) + np.abs(a[..., 2] - 0xe0)) < 45
-                ye = (a[..., 0] > 140) & (a[..., 1] > 140) & (a[..., 2] < a[..., 0] - 5)  # bright warm text (JPEG chroma subsampling washes small LED dots)
-                return bl, ye
+            # stamp (v1.0.14): orange LCD "NAME - DD.MM.YYYY" with glow, no box, bottom-left, same on every filter, in the baked photo
             for fid in bakes:
                 a = np.asarray(Image.open(os.path.join(OUT, f"baked-{fid}.jpg")).convert("RGB")).astype(int); h_, w_ = a.shape[:2]
-                bl, ye = evbox(a); S_ = min(h_, w_)
-                L_, R_ = bl[int(h_ * 0.35):, :int(w_ * 0.12)].sum(), bl[int(h_ * 0.35):, -int(w_ * 0.12):].sum()
-                ys, xs = np.nonzero(bl[:, :int(w_ * 0.2)])
-                geo = (round(xs.min() / S_, 3), round((h_ - ys.max()) / S_, 3)) if len(xs) else None
-                ok(f"{fid}: baked photo has the event-name stamp in a solid box in the event's colours (blue box, yellow text) at the bottom-left",
-                   L_ > 3000 and L_ > 20 * R_ + 20 and ye[int(h_ * 0.35):, :int(w_ * 0.12)].sum() > 200 and geo and 0.015 < geo[0] < 0.04 and 0.05 < geo[1] < 0.09, (int(L_), int(R_), geo))
+                o = orange(a); S_ = min(h_, w_); xe = int(S_ * 0.1)  # the stamp strip: x < 10% of the short edge
+                L_, R_ = o[int(h_ * 0.3):, :xe].sum(), o[int(h_ * 0.3):, -xe:].sum()
+                strip = o[:h_ - int(S_ * 0.07), :xe]  # rows above the bottom 7% (the fake scene's road markings sit there)
+                ys, xs = np.nonzero(strip)
+                geo = (round(xs.min() / S_, 3), round((h_ - ys.max()) / S_, 3), round((ys.max() - ys.min()) / S_, 3)) if len(xs) else None
+                # no box: a box would cover the strip in one solid colour; here the scene still shows between the glyphs
+                band = a[h_ - int(S_ * 0.11) - int(S_ * 0.3):h_ - int(S_ * 0.11), int(S_ * 0.045):int(S_ * 0.077)].reshape(-1, 3)
+                nonor = band[~orange(band[None])[0]]; spread = float(nonor.std(0).mean()) if len(nonor) > 50 else 0.0
+                ok(f"{fid}: baked photo has the orange LCD event stamp along the bottom-left edge (no box)",
+                   L_ > 400 and L_ > 8 * R_ + 20 and geo and 0.02 < geo[0] < 0.06 and 0.08 < geo[1] < 0.13 and geo[2] > 0.3 and len(nonor) > 0.3 * len(band), (int(L_), int(R_), geo, len(nonor), len(band), round(spread, 1)))
             look = p.evaluate(LOOK_JS, json.load(open(os.path.join(HERE, "dazz_ref_patches.json")))); REPORT["look"] = look
             ok("Dazz reproduces the Dazz Cam reference patches (mean dE76 < 3.5, was ~15 in v1.0.9)", look["dazz"]["dE_filter"] < 3.5 and look["dazz"]["dE_filter"] < look["dazz"]["dE_raw"] * 0.7, look["dazz"])
             ok("Vivid = Kodak Grain look, more colourful than the reference (dE76 < 6, chroma > reference)", look["vivid"]["dE_filter"] < 6 and look["vivid"]["chroma_filter"] > look["vivid"]["chroma_ref"] * 1.1, look["vivid"])
             ok("Dazz light leak kept but ~80% weaker", 0.12 < look["leak"]["dazz"] / max(1, look["leak"]["full"]) < 0.28, look["leak"])
-            ok("stamp fonts loaded before baking (DSEG14 / Permanent Marker / Nunito 900)", look["fonts"] and all(look["fontCheck"]), (look["fonts"], look["fontCheck"]))
-            for fid, S in look["stamp"].items():
-                for kind, b in S.items():
-                    x0, y0, x1, y1 = b["box"]; w_, h_, S_ = b["w"], b["h"], b["S"]
-                    custom = "Custom" in kind or kind == "longLand"; want = ("#e8352c", "#f6ecd2") if custom else ("#ffffff", "#111111")
-                    left, bot = x0 * w_ / S_, (1 - y1) * h_ / S_; thick, length = (x1 - x0) * w_, (y1 - y0) * h_
-                    ok(f"stamp {fid} {kind}: solid box ({'custom' if custom else 'default white/black'}) flush at the bottom-left, vertical, text inside",
-                       (b["bg"], b["fg"]) == want and b["nbg"] > 0.55 * b["n"] and b["nfg"] > 300 and 0.015 < left < 0.035 and 0.055 < bot < 0.085 and length > 4 * thick and thick > 0.04 * S_
-                       and abs(b["rbox"]["x"] / w_ - x0) < 0.004 and abs((b["rbox"]["y"] + b["rbox"]["h"]) / h_ - y1) < 0.004, dict(left=round(left, 3), bot=round(bot, 3), thick=round(thick), length=round(length), nbg=b["nbg"], nfg=b["nfg"], n=b["n"], bg=b["bg"], fg=b["fg"]))
-                    if kind.startswith("long"):
-                        ok(f"stamp {fid} {kind}: long name shrunk/cut, box <= 45% of the long edge", b["text"].endswith("..") and length <= 0.45 * b["L"] + 2, (b["text"], round(length), b["L"]))
-            ok("stamp colours: name-only stamp = white box / #111 text, bad hex falls back, upper-case hex normalised", look["spec"] == {"str": {"name": "X", "bg": "#ffffff", "fg": "#111111"}, "bad": {"name": "X", "bg": "#ffffff", "fg": "#111111"}, "up": {"name": "X", "bg": "#aabbcc", "fg": "#00ff00"}}, look["spec"])
-            ok("contrast helper: white/black high, yellow/orange and white/yellow below 3 (host warning)", look["contrast"]["bw"] > 15 and look["contrast"]["same"] < 3 and look["contrast"]["wy"] < 3, look["contrast"])
-            ok("stamp text: emoji stripped, LCD upper-case without accents, dots upper-case, hand keeps case", look["text"] == {"lcd": "HARI JADI NONO", "dots": "HARI JADI ÑOÑO", "hand": "Hari Jadi Ñoño", "onlyEmoji": ""} and look["emptyStamp"] is None, look["text"])
+            ok("stamp font (DSEG14 LCD) loaded before baking", look["fonts"] and all(look["fontCheck"]), (look["fonts"], look["fontCheck"]))
+            for kind, b in look["stamp"].items():
+                x0, y0, x1, y1 = b["box"]; w_, h_, S_ = b["w"], b["h"], b["S"]
+                left, bot = x0 * w_ / S_, (1 - y1) * h_ / S_; thick, length = (x1 - x0) * w_, (y1 - y0) * h_
+                ok(f"stamp {kind}: orange glowing LCD text along the left edge from near the bottom, vertical, NO box (no solid fill, no white)",
+                   b["nor"] > 300 and b["rgb"][0] > 150 and b["rgb"][0] - b["rgb"][2] > 60 and 0.01 < left < 0.05 and 0.07 < bot < 0.12 and length > 5 * thick
+                   and b["nwhite"] < 50 and b["fill"] < 0.85 and b["modal"] < 0.5, dict(left=round(left, 3), bot=round(bot, 3), thick=round(thick), length=round(length), nor=b["nor"], n=b["n"], fill=b["fill"], modal=b["modal"], white=b["nwhite"], rgb=b["rgb"]))
+                if kind.startswith("long"):
+                    maxl = min(0.7 * b["L"], h_ - 0.15 * S_)
+                    ok(f"stamp {kind}: long name shrunk then the NAME cut with '..', full date kept, fits <= 70% of the long edge",
+                       b["name"].endswith("..") and b["text"] == b["name"] + " - 12.12.2026" and b["cap"] < 0.032 * S_ and b["len"] <= maxl + 1, (b["text"], round(b["len"]), round(maxl)))
+                else:
+                    ok(f"stamp {kind}: full text 'NAME - DD.MM.YYYY'", b["text"] in ("MAJLIS UJIAN KAMERA - 12.12.2026", "CHRISTMAS DAY - 12.12.2026"), b["text"])
+            ok("stamp is the same on every filter (orange LCD in each bake)", all(v > 300 for v in look["perFilter"].values()) and max(look["perFilter"].values()) < 1.5 * min(look["perFilter"].values()), look["perFilter"])
+            ok("stamp text: emoji + unsupported chars stripped, upper-case, no accents, & -> +; date DD.MM.YYYY",
+               look["text"] == {"lcd": "HARI JADI NONO + KAWAN 1", "onlyEmoji": "", "date": "12.12.2026", "dateTs": "05.01.2027", "badDate": ""} and look["emptyStamp"] is None, look["text"])
+            ok("stampSpec: name + date, emoji-only name keeps the date, nothing left = no stamp",
+               look["spec"] == {"str": {"name": "CHRISTMAS DAY", "date": ""}, "full": {"name": "CHRISTMAS DAY", "date": "12.12.2026"}, "emoji": {"name": "", "date": "12.12.2026"}, "none": None}, look["spec"])
             p.click(".fbtn[data-f=vivid]"); p.wait_for_timeout(600)
-            ok("preview carries the event-name stamp (stamp layer built)", p.evaluate("() => document.querySelector('#pv').dataset.stamp") == "Majlis Ujian Kamera")
+            ok("preview carries the event stamp 'NAME - DD.MM.YYYY' (stamp layer built)", p.evaluate("() => document.querySelector('#pv').dataset.stamp") == EV_STAMP, (p.evaluate("() => document.querySelector('#pv').dataset.stamp"), EV_STAMP))
             vs = np.asarray(vf_shot_full(p, os.path.join(OUT, "pv-stamp-vivid.png")).convert("RGB")).astype(int); h_, w_ = vs.shape[:2]
-            bl, ye = evbox(vs)
-            L_, R_ = bl[int(h_ * 0.3):, :int(w_ * 0.15)].sum(), bl[int(h_ * 0.3):, -int(w_ * 0.15):].sum()
-            ok("preview shows the boxed stamp in the event's colours at the visible bottom-left of the viewfinder", L_ > 400 and L_ > 10 * R_ + 20 and ye[int(h_ * 0.3):, :int(w_ * 0.15)].sum() > 30
-               and p.evaluate("() => document.querySelector('#pv').dataset.stampColors") == f"{EV_BG}|{EV_FG}", (int(L_), int(R_)))
+            o = orange(vs)
+            L_, R_ = o[int(h_ * 0.3):, :int(w_ * 0.15)].sum(), o[int(h_ * 0.3):, -int(w_ * 0.15):].sum()
+            ok("preview shows the orange LCD stamp at the visible bottom-left of the viewfinder (no box, no colour data)", L_ > 80 and L_ > 4 * R_ + 20
+               and p.evaluate("() => !('stampColors' in document.querySelector('#pv').dataset)"), (int(L_), int(R_)))
             # light leak differs per shot
             p.click(".fbtn[data-f=dazz]"); p.wait_for_timeout(300)
             l1 = p.evaluate("() => document.querySelector('#pv').dataset.layers"); shoot(p); p.wait_for_timeout(300); l2 = p.evaluate("() => document.querySelector('#pv').dataset.layers")
@@ -493,7 +503,7 @@ def main():
             ok("2x digital: preview canvas shows the 2x centre crop", pv_info(p)["zoom"] == "2" and c2 > 0.8 and c2 > c1 + 0.05, (round(c2, 3), round(c1, 3)))
             for fid in ["dazz", "vivid", "bw"]:
                 p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(350)
-                ex = p.evaluate(EXACT_JS, False); REPORT.setdefault("gl_vs_cpu", {})[fid + "-2x"] = ex
+                ex = p.evaluate(EXACT_JS, [False, {"name": EV_NAME, "date": EV_DATE}]); REPORT.setdefault("gl_vs_cpu", {})[fid + "-2x"] = ex
                 ok(f"WebGL {fid} 2x = CPU pipeline (crop)", ex["zoom"] == 2 and ex["median"] < 2.5 and ex["p95"] < 8, ex)
             for fid in ["dazz", "vivid", "bw"]:
                 p.click(f".fbtn[data-f={fid}]"); p.wait_for_timeout(350)
@@ -526,7 +536,7 @@ def main():
             ok("front camera: zoom button hidden", not p.is_visible("#zoom"))
             p.wait_for_timeout(400); cm, cn = p.evaluate(PV_CORR_JS, [1, True]), p.evaluate(PV_CORR_JS, [1, False])
             ok("front camera: preview canvas mirrored (selfie view)", cm > 0.8 and cm > cn + 0.05, (round(cm, 3), round(cn, 3)))
-            ex = p.evaluate(EXACT_JS, True); REPORT.setdefault("gl_vs_cpu", {})["front-mirror"] = ex
+            ex = p.evaluate(EXACT_JS, [True, {"name": EV_NAME, "date": EV_DATE}]); REPORT.setdefault("gl_vs_cpu", {})["front-mirror"] = ex
             ok("WebGL front camera = CPU pipeline mirrored", ex["median"] < 2.5 and ex["p95"] < 8, ex)
             p.screenshot(path=os.path.join(OUT, "iphone-front-camera.png"))
             p.click("#flip"); p.wait_for_timeout(1200)
