@@ -65,7 +65,7 @@ function errMsg(e) {
 function shell({ hero = "big", body = "", back = null, page = "" }) {
   const lang = getLang();
   return `
-  <header class="hero ${hero === "small" ? "small" : ""}">
+  <header class="hero ${hero === "small" ? "small" : ""}${page ? " hp-" + page : ""}">
     ${art("heroScene")}
     <div class="topbar">
       <div>${back ? `<a class="chip" href="${back}">← ${t("back")}</a>` : ""}</div>
@@ -76,6 +76,7 @@ function shell({ hero = "big", body = "", back = null, page = "" }) {
     </div>
     <div class="logo-wrap">${art("logo", "Snap", "Quest")}</div>
     <div class="hero-art">${art("cameraArt", "hero-cam")}</div>
+    ${page ? art("pageArt", page) || "" : ""}
   </header>
   <main class="page ${page}">${body}</main>`;
 }
@@ -265,7 +266,7 @@ async function needHost() {
 // ---------- my events ----------
 async function viewEvents() {
   const u = await needHost(); if (!u) return;
-  render(shell({ hero: "small", back: "#/", body: spinner() }));
+  render(shell({ hero: "small", back: "#/", page: "events", body: spinner() }));
   let evs = [];
   try { evs = (await call("my_events", {}, { host: true })).events; }
   catch (e) { if (e.code === "login_required") { await (await getSb()).auth.signOut(); location.hash = "#/login"; return; } throw e; }
