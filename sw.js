@@ -5,11 +5,11 @@
 // v1.0.19: the Wedding theme's CSS + art module are precached (small); its fonts (~65 KB) are NOT precached for everyone:
 // LAZY files are cache-first once a wedding event has fetched them (then they work offline).
 // v1.0.25: same for the Polaroid theme (css + art precached, Caveat font lazy).
-const V = "sq-v1.0.29"; // v1.0.29: app shell in its own Darkroom look (+ Darkroom loading screen). v1.0.28: loading screen always Pixel. v1.0.27: body fills screen (no blue strip under short pages). v1.0.26: app moved to /snapquest/ (repo renamed). v1.0.25: fourth theme "Polaroid". v1.0.24: simpler on-screen text. v1.0.21: Vivid v2 look (filters.js + preview.js soft passes). v1.0.20: photo auto-delete banners + guest "save all photos"
+const V = "sq-v1.0.30"; // v1.0.30: new app icon (Hale's artwork) + favicons. v1.0.29: app shell in its own Darkroom look (+ Darkroom loading screen). v1.0.28: loading screen always Pixel. v1.0.27: body fills screen (no blue strip under short pages). v1.0.26: app moved to /snapquest/ (repo renamed). v1.0.25: fourth theme "Polaroid". v1.0.24: simpler on-screen text. v1.0.21: Vivid v2 look (filters.js + preview.js soft passes). v1.0.20: photo auto-delete banners + guest "save all photos"
 const SHELL = ["./", "index.html", "manifest.webmanifest", "css/base.css", "css/themes/pixel.css", "css/themes/digicam.css", "css/themes/wedding.css", "css/themes/polaroid.css", "css/themes/darkroom.css",
   "js/app.js", "js/api.js", "js/camera.js", "js/config.js", "js/filters.js", "js/preview.js", "js/i18n.js", "js/queue.js", "js/theme.js", "js/install.js", "js/themes/pixel.js", "js/themes/digicam.js", "js/themes/wedding.js", "js/themes/polaroid.js", "js/themes/darkroom.js",
   "vendor/supabase.js", "vendor/qrcode.js", "fonts/pixel.woff2", "fonts/nunito-700.woff2", "fonts/nunito-800.woff2", "fonts/nunito-900.woff2", "fonts/dseg14.woff2", "fonts/sharetechmono.woff2", "fonts/exo2.woff2", "fonts/inter.woff2", "fonts/jbmono.woff2",
-  "icons/icon-192.png", "icons/apple-touch-icon.png",
+  "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "icons/apple-touch-icon.png", "icons/favicon-32.png", "icons/favicon-16.png",
   "img/install/ios-1-share.webp", "img/install/ios-2-more.webp", "img/install/ios-3-home.webp"];
 const LAZY = ["fonts/cormorant.woff2", "fonts/greatvibes.woff2", "fonts/caveat.woff2"]; // v1.0.25: Polaroid marker font, lazy like Wedding's
 self.addEventListener("install", (e) => {
