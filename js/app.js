@@ -178,7 +178,7 @@ async function route() {
 // ---------- landing ----------
 async function viewLanding() {
   const u = await currentUser();
-  render(shell({ body: `
+  render(shell({ page: "landing", body: `
     <section class="card">
       <h1>${t("guest_title")}</h1>
       <p class="muted">${t("guest_sub")}</p>
@@ -207,7 +207,7 @@ async function viewLanding() {
 async function viewLogin(signup) {
   if (await currentUser()) { location.hash = "#/events"; return; }
   idle(() => getSb().catch(() => {})); // ready before the user taps Google / Log masuk
-  render(shell({ hero: "small", back: "#/", body: `
+  render(shell({ hero: "small", back: "#/", page: "auth", body: `
     <section class="card">
       <h1>${signup ? t("signup") : t("login")}</h1>
       <button class="btn ghost" id="g-btn">${art("googleIcon")}<span>${t("google")}</span></button>
@@ -332,7 +332,7 @@ function themePicker(root, cur, onChange) {
 // ---------- create event ----------
 async function viewCreate() {
   const u = await needHost(); if (!u) return;
-  render(shell({ hero: "small", back: "#/events", body: `
+  render(shell({ hero: "small", back: "#/events", page: "newev", body: `
     <section class="card">
       <h1>${t("create_title")}</h1>
       <form id="f-new">

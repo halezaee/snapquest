@@ -8,8 +8,9 @@ let uid = 0;
 const nid = (p) => `dr${p}${++uid}`;
 
 // header background: the safelight glow + grain are CSS (css/themes/darkroom.css); this only marks the layer
+// v1.0.31 texture: + warm string lights along the top (two CSS layers: wire/bulbs + glows that twinkle, opacity only)
 export function heroScene() {
-  return `<div class="scene dr-scene" aria-hidden="true"></div>`;
+  return `<div class="scene dr-scene" aria-hidden="true"><i class="dr-lights"></i><i class="dr-glows"></i></div>`;
 }
 
 // wordmark: clean white sans + a small aperture mark with the red safelight dot
@@ -27,34 +28,69 @@ export function logo(a = "Snap", b = "Quest") {
   return `<a class="logo dr-logo" href="#/" aria-label="${a}${b}">${mark()}<span class="a">${a}</span><span class="b">${b}</span></a>`;
 }
 
-// a small strip of negatives (landing hero) — warm safelight tones, frames "developing" one after another
-function heroStrip(cls) {
-  const g = nid("g"), s = nid("s");
-  const frame = (x, i) => `
-    <g transform="translate(${x} 22)">
-      <rect width="112" height="84" rx="3" fill="#2a1512"/>
-      <g class="dr-dev dr-dev${i}">
-        <rect width="112" height="84" rx="3" fill="url(#${g})"/>
-        ${[
-          `<circle cx="80" cy="24" r="10" fill="#ffcf9e" opacity=".9"/><path d="M0 62 Q28 44 52 58 T112 50 V84 H0Z" fill="#5a1d14"/><path d="M0 72 Q40 58 70 70 T112 66 V84 H0Z" fill="#3a110c"/>`,
-          `<circle cx="40" cy="36" r="11" fill="#4a1710"/><path d="M22 84 Q24 52 40 50 Q56 52 58 84Z" fill="#4a1710"/><circle cx="74" cy="32" r="10" fill="#5c1d14"/><path d="M58 84 Q60 48 74 46 Q90 48 92 84Z" fill="#5c1d14"/><circle cx="18" cy="16" r="3" fill="#ffd9b0"/><circle cx="96" cy="14" r="2.4" fill="#ffd9b0"/><circle cx="58" cy="10" r="2" fill="#ffd9b0"/>`,
-          `<path d="M56 10 L64 30 L58 30 L70 50 L62 50 L76 72 L36 72 L50 50 L42 50 L54 30 L48 30Z" fill="#5a1d14"/><rect x="53" y="72" width="6" height="10" fill="#3a110c"/><g fill="#ffd9b0"><circle cx="56" cy="26" r="2"/><circle cx="50" cy="44" r="2"/><circle cx="64" cy="46" r="2"/><circle cx="46" cy="64" r="2"/><circle cx="68" cy="66" r="2"/></g><circle cx="56" cy="8" r="4" fill="#ffe2b8"/>`,
-        ][i]}
+// v1.0.31 texture: landing hero = two tilted instant prints (the party picture from the app icon + a birthday cake)
+// taped over a strip of negatives with edge codes. The photos "develop" once (a milky fog fades away), the sparkler twinkles.
+function heroPrints(cls) {
+  const a = nid("a"), b = nid("b"), p = nid("p"), gl = nid("l"), ng = nid("n");
+  const holes = (y) => Array.from({ length: 30 }, (_, k) => `<rect x="${5 + k * 16}" y="${y}" width="9" height="6" rx="1.4"/>`).join("");
+  const negs = Array.from({ length: 7 }, (_, k) => `<rect x="${10 + k * 66}" y="24" width="58" height="42" rx="2" fill="url(#${ng})" opacity="${k % 2 ? .75 : 1}"/>`).join("");
+  const bulbs = [[14, 30], [36, 38], [60, 42], [86, 40], [110, 33], [132, 24]];
+  const tape = (x, y, r, w = 58) => `<path transform="translate(${x} ${y}) rotate(${r})" d="M0 1l3 -1 3 1 3 -1 3 1h${w - 24}l3 -1 3 1 3 -1 3 1v16l-3 1 -3 -1 -3 1 -3 -1h-${w - 24}l-3 1 -3 -1 -3 1 -3 -1z" fill="#EFE5CF" fill-opacity=".62"/>`;
+  return `<svg class="${cls} dr-prints" viewBox="0 0 400 250" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="${p}" x1="0" y1="0" x2=".3" y2="1"><stop offset="0" stop-color="#F6EFE2"/><stop offset="1" stop-color="#E3D7C2"/></linearGradient>
+      <linearGradient id="${a}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8A2415"/><stop offset=".6" stop-color="#4A0E08"/><stop offset="1" stop-color="#220604"/></linearGradient>
+      <linearGradient id="${b}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9A3A24"/><stop offset="1" stop-color="#2A0C08"/></linearGradient>
+      <radialGradient id="${gl}"><stop offset="0" stop-color="#FFD9A0" stop-opacity=".95"/><stop offset=".4" stop-color="#FFB060" stop-opacity=".35"/><stop offset="1" stop-color="#FF8A3D" stop-opacity="0"/></radialGradient>
+      <linearGradient id="${ng}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7C3324"/><stop offset="1" stop-color="#3B130D"/></linearGradient>
+    </defs>
+    <g transform="translate(-30 164) rotate(-6)">
+      <rect width="480" height="82" rx="3" fill="#242424"/>
+      <g fill="#0B0B0B">${holes(4)}${holes(72)}</g>
+      <text x="14" y="19" class="dr-edge-t">SNAPQUEST 400   ▸ 22   22A     ▸ 23   23A     SNAPQUEST 400   ▸ 24   24A</text>
+      ${negs}
+    </g>
+    <g transform="translate(20 46) rotate(-9)">
+      <rect x="4" y="7" width="118" height="142" rx="3" fill="#000" opacity=".42"/>
+      <rect width="118" height="142" rx="2.5" fill="url(#${p})"/>
+      <g transform="translate(8 8)">
+        <rect width="102" height="102" fill="url(#${b})"/>
+        <circle cx="18" cy="20" r="9" fill="#E8835F" opacity=".35"/><circle cx="84" cy="14" r="6" fill="#FFC98F" opacity=".35"/><circle cx="90" cy="44" r="10" fill="#E07055" opacity=".28"/>
+        <rect x="28" y="66" width="46" height="26" rx="3" fill="#3A100A"/><ellipse cx="51" cy="66" rx="23" ry="6" fill="#F1D9C0"/>
+        <path d="M28 74q6 5 11 0t12 0 12 0 11 0" fill="none" stroke="#F1D9C0" stroke-width="3"/>
+        <g fill="#F3DDC0"><rect x="39" y="50" width="3" height="13"/><rect x="50" y="47" width="3" height="15"/><rect x="61" y="50" width="3" height="13"/></g>
+        <g fill="url(#${gl})"><circle cx="40.5" cy="46" r="9"/><circle cx="51.5" cy="43" r="9"/><circle cx="62.5" cy="46" r="9"/></g>
+        <g fill="#FFE8C2"><ellipse cx="40.5" cy="46.5" rx="1.6" ry="2.6"/><ellipse cx="51.5" cy="43.5" rx="1.6" ry="2.6"/><ellipse cx="62.5" cy="46.5" rx="1.6" ry="2.6"/></g>
+        <rect class="dr-fog dr-fog1" width="102" height="102" fill="#D8CAB4"/>
       </g>
-    </g>`;
-  const holes = (y) => Array.from({ length: 21 }, (_, k) => `<rect x="${6 + k * 18}" y="${y}" width="9" height="7" rx="1.6" fill="#0c0c0c"/>`).join("");
-  return `<svg class="${cls} dr-strip-hero" viewBox="0 0 384 128" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b8483a"/><stop offset=".55" stop-color="#8e3024"/><stop offset="1" stop-color="#5a1d14"/></linearGradient>
-      <linearGradient id="${s}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2b2b"/><stop offset="1" stop-color="#1f1f1f"/></linearGradient></defs>
-    <rect width="384" height="128" rx="6" fill="url(#${s})"/>
-    ${holes(6)}${holes(115)}
-    ${frame(8, 0)}${frame(136, 1)}${frame(264, 2)}
+      <text x="59" y="130" text-anchor="middle" class="dr-cap">24A</text>
+      ${tape(-14, -4, -30, 50)}
+    </g>
+    <g transform="translate(196 8) rotate(6)">
+      <rect x="5" y="9" width="164" height="194" rx="3" fill="#000" opacity=".45"/>
+      <rect width="164" height="194" rx="2.5" fill="url(#${p})"/>
+      <g transform="translate(11 11)">
+        <rect width="142" height="142" fill="url(#${a})"/>
+        <path d="M0 26 C30 44 60 46 88 38 S126 20 142 22" fill="none" stroke="#0d0202" stroke-width="1.2"/>
+        <g fill="url(#${gl})">${bulbs.map(([x, y]) => `<circle cx="${x}" cy="${y + 4}" r="11"/>`).join("")}</g>
+        <g fill="#FFE6BF">${bulbs.map(([x, y]) => `<circle cx="${x}" cy="${y + 4}" r="3"/>`).join("")}</g>
+        <circle cx="20" cy="78" r="11" fill="#E07055" opacity=".55"/><circle cx="16" cy="108" r="7" fill="#E07055" opacity=".45"/><circle cx="118" cy="62" r="13" fill="#E07055" opacity=".5"/>
+        <g fill="#190403"><circle cx="50" cy="84" r="16"/><path d="M14 142 Q16 104 50 102 Q82 104 86 142Z"/><circle cx="92" cy="76" r="15"/><path d="M62 142 Q66 98 94 96 Q124 100 128 142Z"/>
+          <path d="M104 100 L112 66 L117 67 L112 102Z"/></g>
+        <circle cx="47" cy="87" r="3" fill="#B8382A"/><circle cx="88" cy="78" r="3" fill="#B8382A"/>
+        <g class="dr-spark"><g stroke="#FFF1DC" stroke-width="2.4" stroke-linecap="round"><path d="M115 48v-9"/><path d="M115 72v9"/><path d="M103 60h-9"/><path d="M127 60h9"/><path d="M106 51l-6-6"/><path d="M124 51l6-6"/><path d="M106 69l-6 6"/><path d="M124 69l6 6"/></g>
+          <circle cx="115" cy="60" r="12" fill="url(#${gl})"/><circle cx="115" cy="60" r="4" fill="#fff"/></g>
+        <rect class="dr-fog dr-fog2" width="142" height="142" fill="#D8CAB4"/>
+      </g>
+      <text x="82" y="178" text-anchor="middle" class="dr-cap">31.12 · 2027</text>
+      ${tape(54, -10, -3, 56)}
+    </g>
   </svg>`;
 }
 
 // line camera (empty states) / negative strip (landing hero)
 export function cameraArt(cls = "") {
-  if (cls === "hero-cam") return heroStrip(cls);
+  if (cls === "hero-cam") return heroPrints(cls);
   return `<svg class="${cls} dr-cam" viewBox="0 0 64 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <g fill="none" stroke="${PAPER}" stroke-width="2.4" stroke-linejoin="round">
       <rect x="4" y="12" width="56" height="32" rx="6"/><path d="M20 12 L24 5 H40 L44 12"/>
@@ -80,5 +116,19 @@ export function eventStrip(thumbs = [], code = "") {
   const frames = Array.from({ length: 4 }, (_, i) => list[i]
     ? `<span class="dr-fr"><img src="${String(list[i]).replace(/"/g, "&quot;")}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></span>`
     : `<span class="dr-fr empty"><i></i></span>`).join("");
-  return `<div class="dr-strip${list.length ? "" : " blank"}" aria-hidden="true"><div class="dr-frames">${frames}</div></div>`;
+  // v1.0.31: edge codes like real film (frame numbers from the event code, so each event keeps its own)
+  const n = 1 + [...String(code)].reduce((s, c) => s + c.charCodeAt(0), 0) % 30;
+  const edge = `SNAPQUEST 400 ▸ ${n} ${n}A · ▸ ${n + 1} ${n + 1}A · ▸ ${n + 2} ${n + 2}A · ▸ ${n + 3} ${n + 3}A`;
+  return `<div class="dr-strip${list.length ? "" : " blank"}" aria-hidden="true"><div class="dr-frames">${frames}</div><span class="dr-edge">${edge}</span></div>`;
+}
+
+// v1.0.31: shutter flash on primary buttons (Darkroom shell only; event themes never get the class)
+if (typeof document !== "undefined" && !window.__drFlash) {
+  window.__drFlash = true;
+  document.addEventListener("pointerdown", (e) => {
+    if (document.documentElement.dataset.theme !== "darkroom") return;
+    const b = e.target.closest?.(".btn"); if (!b || b.disabled || b.classList.contains("ghost") || b.classList.contains("sm")) return;
+    b.classList.remove("dr-flash"); void b.offsetWidth; b.classList.add("dr-flash");
+    setTimeout(() => b.classList.remove("dr-flash"), 450);
+  }, { passive: true });
 }
