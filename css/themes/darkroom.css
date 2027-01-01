@@ -481,6 +481,10 @@
 }
 :root[data-theme="darkroom"] .page.newev > .card::before { left: 50%; margin-left: -38px; }
 :root[data-theme="darkroom"] .page.newev > .card > h1 { font-size: 34px; }
+/* name field inside the narrower strip: slimmer counter gutter + 16px placeholder so "cth: Majlis Kahwin Hale & Mia" fits at 390; ellipsis if it cannot */
+:root[data-theme="darkroom"] .page.newev .name-wrap .input { padding-left: 12px; padding-right: 46px; text-overflow: ellipsis; }
+:root[data-theme="darkroom"] .page.newev .name-wrap .input::placeholder { font-size: 16px; }
+:root[data-theme="darkroom"] .page.newev .name-cnt { right: 8px; font-size: 11px; }
 :root[data-theme="darkroom"] .page.newev #f-new > label.lbl { position: relative; margin-top: 22px; padding-top: 16px; }
 :root[data-theme="darkroom"] .page.newev #f-new > label.lbl:first-child { margin-top: 10px; }
 :root[data-theme="darkroom"] .page.newev #f-new > label.lbl::before { /* frame line between segments */
