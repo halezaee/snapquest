@@ -8,12 +8,18 @@
 // v1.0.18: only the default theme loads at start-up. Another theme's CSS + art module load on demand: loadTheme(id)
 // (awaited before a page in that theme is drawn; host pages that show the theme picker load them all).
 // index.html already starts the remembered theme of the event in the URL.
+// v1.0.29 (Hale): the app shell (landing, login, sign-up, My events, New event, account pages) has its own look,
+// "darkroom", which is NOT an event theme (never offered in the picker, never stored on an event). Events keep
+// pixel | digicam | wedding | polaroid; an event without a theme stays pixel (DEFAULT_THEME).
 import * as pixel from "./themes/pixel.js";
+import * as darkroom from "./themes/darkroom.js";
 
-const THEMES = { pixel };
+const THEMES = { pixel, darkroom };
 const LOAD = { digicam: () => import("./themes/digicam.js"), wedding: () => import("./themes/wedding.js"), polaroid: () => import("./themes/polaroid.js") };
 export const DEFAULT_THEME = "pixel";
-export const THEME_IDS = ["pixel", "digicam", "wedding", "polaroid"]; // v1.0.25 + polaroid
+export const THEME_IDS = ["pixel", "digicam", "wedding", "polaroid"]; // v1.0.25 + polaroid — EVENT themes only (picker, stored per event)
+export const SHELL_THEME = "darkroom"; // v1.0.29: look of every page that is not an event's page
+const ALL_IDS = [...THEME_IDS, SHELL_THEME];
 let current = DEFAULT_THEME;
 const pending = {};
 
@@ -27,8 +33,8 @@ function loadCss(href) {
 }
 // load a theme's CSS + art; resolves (never rejects) once it can be drawn
 export function loadTheme(id) {
-  if (!THEME_IDS.includes(id)) id = DEFAULT_THEME;
-  if (THEMES[id] && id === DEFAULT_THEME) return Promise.resolve(id);
+  if (!ALL_IDS.includes(id)) id = DEFAULT_THEME;
+  if (THEMES[id] && (id === DEFAULT_THEME || id === SHELL_THEME)) return Promise.resolve(id); // CSS started by index.html
   return (pending[id] ||= Promise.all([
     THEMES[id] ? null : LOAD[id]().then((m) => { THEMES[id] = m; }),
     loadCss(`css/themes/${id}.css`),
@@ -57,7 +63,7 @@ function pick(t, name, args) {
 export function art(name, ...args) { return pick(THEMES[current] || THEMES[DEFAULT_THEME], name, args); }
 // art from a specific theme, whatever the page shows now (theme picker previews)
 export function artOf(id, name, ...args) { return pick(THEMES[id] || THEMES[DEFAULT_THEME], name, args); }
-export const themeList = () => THEME_IDS;
+export const themeList = () => THEME_IDS; // event themes (the shell look is not one)
 
 // remember each event's theme on this device so its pages open in the right look before the API answers
 export function cachedTheme(code) { try { return localStorage.getItem("sq_theme_" + String(code || "").toUpperCase()) || DEFAULT_THEME; } catch { return DEFAULT_THEME; } }

@@ -1,4 +1,5 @@
-"""SnapQuest v1.0.18 splash + start-up checks (headless, mocked API, no real data).
+"""SnapQuest v1.0.18 splash + start-up checks (v1.0.29: ONE Darkroom loading screen for every route; page theme = darkroom shell
+without an event code, else the event's remembered theme) (headless, mocked API, no real data).
 
   python3 splash.py [chromium|webkit] [shots]
 
@@ -62,7 +63,7 @@ async def ctx(b, prof, seed=None, init="", **kw):
 async def splash_state(p):
     return await p.evaluate("""() => { const el = document.getElementById('sq-splash'); const S = window.__sqSplash || {};
       const vis = (q) => { const e = el && el.querySelector(q); return !!e && getComputedStyle(e).display !== 'none'; };
-      return { present: !!el, out: !!el && el.classList.contains('out'), theme: document.documentElement.dataset.theme, pixel: vis('.sp-p'), digicam: vis('.sp-d'), wedding: vis('.sp-w'), polaroid: vis('.sp-l'), florals: [...(el ? el.querySelectorAll('.sp-fl') : [])].filter((e) => getComputedStyle(e).display !== 'none').length,
+      return { present: !!el, out: !!el && el.classList.contains('out'), theme: document.documentElement.dataset.theme, dark: vis('.sp-print') && vis('.sp-wm') && vis('.sp-bar'), sets: el ? el.querySelectorAll('.sp-set, .sp-fl').length : -1,
                bg: el ? getComputedStyle(el).backgroundImage + '|' + getComputedStyle(el).backgroundColor : '', S, app: !!document.querySelector('#app > *') }; }""")
 
 async def main():
@@ -75,25 +76,25 @@ async def main():
     check("body: only the module script is external", [s for a, s in body_scripts] == ["js/app.js"] and 'type="module"' in body_scripts[0][0], str(body_scripts))
     sp = re.search(r'<div id="sq-splash".*?</div></div>', html, re.S).group(0)
     check("splash markup: no external URL", not re.search(r'(href|src)="(?!#)|url\((?!#)', sp))
-    check("splash markup: inline SVG for all four themes", sp.count("<svg") >= 12 and "sp-p" in sp and "sp-d" in sp and "sp-w" in sp and "sp-l" in sp)
+    check("splash markup: one Darkroom set (print + wordmark + bar), no old theme sets", sp.count("<svg") == 3 and "sp-print" in sp and "sp-wm" in sp and "sp-set" not in sp)
     check("vendor/supabase.js + qrcode.js not in index.html", "supabase.js" not in html and "qrcode.js" not in html)
     man = json.load(open(os.path.join(APP, "manifest.webmanifest")))
-    check("manifest colours = splash (#6fc0f0)", man["background_color"].lower() == "#6fc0f0" and man["theme_color"].lower() == "#6fc0f0")
+    check("manifest colours = splash (#141414)", man["background_color"].lower() == "#141414" and man["theme_color"].lower() == "#141414")
     check("iOS startup images linked", html.count('rel="apple-touch-startup-image"') >= 16)
     missing = [h for h in re.findall(r'apple-touch-startup-image"[^>]+href="([^"]+)"', html) if not os.path.exists(os.path.join(APP, h))]
-    check("iOS startup image files exist (pixel + digicam + wedding + polaroid)", not missing and all(os.path.exists(os.path.join(APP, h.replace("/pixel-", f"/{t}-"))) for h in re.findall(r'href="(img/splash/[^"]+)"', html) for t in ("digicam", "wedding", "polaroid")), str(missing[:3]))
+    check("iOS startup images are the Darkroom ones and exist", not missing and all("/darkroom-" in h for h in re.findall(r'apple-touch-startup-image"[^>]+href="([^"]+)"', html)), str(missing[:3]))
 
     async with async_playwright() as pw:
         b = await getattr(pw, ENGINE).launch(env={**os.environ, "no_proxy": "localhost,127.0.0.1", "NO_PROXY": "localhost,127.0.0.1"},
                                              args=(["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] if ENGINE == "chromium" else []))
         # ---- first paint before CSS/JS: every css/js/font held back 1.5 s ----
-        for theme, seed, url in [("pixel", {}, "#/"), ("digicam", {"sq_theme_LIVE01": "digicam"}, "?e=LIVE01"), ("wedding", {"sq_theme_LIVE01": "wedding"}, "?e=LIVE01"), ("polaroid", {"sq_theme_LIVE01": "polaroid"}, "?e=LIVE01")]:
+        for theme, seed, url in [("darkroom", {}, "#/"), ("pixel", {}, "?e=LIVE01"), ("digicam", {"sq_theme_LIVE01": "digicam"}, "?e=LIVE01"), ("wedding", {"sq_theme_LIVE01": "wedding"}, "?e=LIVE01"), ("polaroid", {"sq_theme_LIVE01": "polaroid"}, "?e=LIVE01")]:
             c = await ctx(b, AND, seed); await c.route(re.compile(r".*\.(css|js|woff2)(\?.*)?$"), slow_static(1500))
             p = await c.new_page(); t0 = time.time()
             await p.goto(BASE + url, wait_until="commit"); await p.wait_for_timeout(450)
             st = await splash_state(p)
             sheets = await p.evaluate("[...document.styleSheets].filter(s => s.href).length")
-            check(f"{theme}: splash painted while CSS/JS still loading", st["present"] and sheets == 0 and st[theme] and not st["app"], f"sheets={sheets} theme={st['theme']} pixel={st['pixel']} digicam={st['digicam']} app={st['app']}")
+            check(f"{theme}: splash painted while CSS/JS still loading", st["present"] and sheets == 0 and st["dark"] and not st["app"], f"sheets={sheets} theme={st['theme']} dark={st['dark']} app={st['app']}")
             check(f"{theme}: html data-theme = {theme}", st["theme"] == theme)
             shown = st["S"].get("shown")
             check(f"{theme}: splash's first frame (rAF) long before the CSS/JS arrive", shown is not None and shown < 1000, f"shown={shown and round(shown)}")
@@ -109,27 +110,29 @@ async def main():
             await c.close()
 
         # ---- theme selection rules ----
-        cases = [("landing (no code) = pixel", {}, "#/", "pixel"), ("event without remembered theme = pixel", {}, "?e=NEW001", "pixel"),
+        cases = [("landing (no code) = darkroom", {}, "#/", "darkroom"), ("My events = darkroom", {"sq_theme_ABC123": "digicam"}, "#/events", "darkroom"),
+                 ("new event = darkroom", {}, "#/new", "darkroom"), ("recover without code = darkroom", {}, "#/recover", "darkroom"),
+                 ("stored 'darkroom' is never an event theme (-> pixel)", {"sq_theme_ABC123": "darkroom"}, "#/e/ABC123", "pixel"), ("event without remembered theme = pixel", {}, "?e=NEW001", "pixel"),
                  ("remembered digicam via #/e/CODE", {"sq_theme_ABC123": "digicam"}, "#/e/ABC123", "digicam"),
                  ("remembered digicam via ?e=code (lower case)", {"sq_theme_ABC123": "digicam"}, "?e=abc123", "digicam"),
                  ("host dashboard #/ev/CODE uses remembered theme", {"sq_theme_ABC123": "digicam"}, "#/ev/ABC123", "digicam"),
-                 ("host login = pixel even with remembered themes", {"sq_theme_ABC123": "digicam"}, "#/login", "pixel"),
+                 ("host login = darkroom even with remembered themes", {"sq_theme_ABC123": "digicam"}, "#/login", "darkroom"),
                  ("bad stored value = pixel", {"sq_theme_ABC123": "<x>"}, "#/e/ABC123", "pixel"),
                  ("remembered wedding via #/e/CODE", {"sq_theme_ABC123": "wedding"}, "#/e/ABC123", "wedding"),
                  ("remembered wedding via ?e=code", {"sq_theme_ABC123": "wedding"}, "?e=abc123", "wedding"),
-                 ("host login = pixel even with a remembered wedding theme", {"sq_theme_ABC123": "wedding"}, "#/login", "pixel"),
+                 ("host login = darkroom even with a remembered wedding theme", {"sq_theme_ABC123": "wedding"}, "#/login", "darkroom"),
                  ("remembered polaroid via #/e/CODE", {"sq_theme_ABC123": "polaroid"}, "#/e/ABC123", "polaroid"),
                  ("remembered polaroid via ?e=code", {"sq_theme_ABC123": "polaroid"}, "?e=abc123", "polaroid"),
                  ("host dashboard #/ev/CODE uses remembered polaroid", {"sq_theme_ABC123": "polaroid"}, "#/ev/ABC123", "polaroid"),
-                 ("host login = pixel even with a remembered polaroid theme", {"sq_theme_ABC123": "polaroid"}, "#/login", "pixel")]
+                 ("host login = darkroom even with a remembered polaroid theme", {"sq_theme_ABC123": "polaroid"}, "#/login", "darkroom")]
         for name, seed, url, want in cases:
             # the inline script alone decides (app.js blocked, so the API answer cannot change the theme afterwards)
             c = await ctx(b, AND, seed, "window.__SQ_SPLASH_HOLD = true;"); await c.route("**/js/app.js", lambda r: r.abort()); p = await c.new_page()
             await p.goto(BASE + url, wait_until="domcontentloaded"); st = await splash_state(p)
-            vis_ok = st[want] and not any(st[t] for t in ("pixel", "digicam", "wedding", "polaroid") if t != want) and (st["florals"] == (2 if want == "wedding" else 0))
+            vis_ok = st["dark"] and st["sets"] == 0  # v1.0.29: the loading screen is always Darkroom
             meta = await p.evaluate("document.querySelector('meta[name=theme-color]').content")
-            imgs = await p.evaluate("[...document.querySelectorAll('link[rel=apple-touch-startup-image]')].map(l => l.getAttribute('href')).filter(h => !h.includes('/' + document.documentElement.dataset.theme + '-')).length")
-            check(f"theme: {name}", st["theme"] == want and vis_ok and imgs == 0 and meta == {"digicam": "#0a1430", "wedding": "#fbf3ea", "pixel": "#6fc0f0", "polaroid": "#ebe6de"}[want], f"{st['theme']} meta={meta} florals={st['florals']} wrongimgs={imgs}")
+            imgs = await p.evaluate("[...document.querySelectorAll('link[rel=apple-touch-startup-image]')].map(l => l.getAttribute('href')).filter(h => !h.includes('/darkroom-')).length")
+            check(f"theme: {name}", st["theme"] == want and vis_ok and imgs == 0 and meta == "#141414", f"{st['theme']} meta={meta} dark={st['dark']} wrongimgs={imgs}")
             await c.close()
 
         # ---- min 400 ms on screen, spinner keeps it, max cap ----
@@ -160,12 +163,12 @@ async def main():
 
         # ---- reduced motion ----
         c = await ctx(b, AND, None, "window.__SQ_SPLASH_HOLD = true;", reduced_motion="reduce"); p = await c.new_page(); await p.goto(BASE + "#/")
-        an = await p.evaluate("[...document.querySelectorAll('#sq-splash .sp-fill, #sq-splash .sp-burst')].map(e => getComputedStyle(e).animationName)")
+        an = await p.evaluate("[...document.querySelectorAll('#sq-splash .sp-fill, #sq-splash .sp-blank')].map(e => getComputedStyle(e).animationName)")
         check("prefers-reduced-motion: no splash animation", an and all(a == "none" for a in an), str(an))
         await c.close()
         c = await ctx(b, AND, None, "window.__SQ_SPLASH_HOLD = true;"); p = await c.new_page(); await p.goto(BASE + "#/")
-        an = await p.evaluate("[...document.querySelectorAll('#sq-splash .sp-p .sp-fill, #sq-splash .sp-p .sp-burst')].map(e => getComputedStyle(e).animationName)")
-        check("normal motion: loading bar + flash animate", an == ["sp-flash", "sp-fill"] or sorted(an) == ["sp-fill", "sp-flash"], str(an))
+        an = await p.evaluate("[...document.querySelectorAll('#sq-splash .sp-fill, #sq-splash .sp-blank')].map(e => getComputedStyle(e).animationName)")
+        check("normal motion: print develops + loading line animate", sorted(an) == ["sp-dev", "sp-fill"], str(an))
         await c.close()
 
         # ---- lazy loading + prefetch reuse ----
@@ -220,7 +223,7 @@ async def main():
 
         # ---- frames for the record ----
         if SHOTS:
-            for theme, seed, url in [("pixel", {}, "#/"), ("digicam", {"sq_theme_LIVE01": "digicam", "sq_install_skip": "1"}, "?e=LIVE01"), ("wedding", {"sq_theme_LIVE01": "wedding", "sq_install_skip": "1"}, "?e=LIVE01"), ("polaroid", {"sq_theme_LIVE01": "polaroid", "sq_install_skip": "1"}, "?e=LIVE01")]:
+            for theme, seed, url in [("darkroom", {}, "#/"), ("pixel", {"sq_install_skip": "1"}, "?e=LIVE01"), ("digicam", {"sq_theme_LIVE01": "digicam", "sq_install_skip": "1"}, "?e=LIVE01"), ("wedding", {"sq_theme_LIVE01": "wedding", "sq_install_skip": "1"}, "?e=LIVE01"), ("polaroid", {"sq_theme_LIVE01": "polaroid", "sq_install_skip": "1"}, "?e=LIVE01")]:
                 R.THEME = theme  # the mocked event answers with this theme
                 for name, prof in [("android-360", R.mob(360, 780)), ("iphone12", IOS)]:
                     c = await ctx(b, prof, seed, record_video_dir=os.path.join(OUT, "video") if name == "android-360" and ENGINE == "chromium" else None,

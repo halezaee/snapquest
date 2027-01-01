@@ -1,5 +1,5 @@
 import { t, getLang, setLang, fmtDateTime, fmtTime, fmtDate } from "./i18n.js";
-import { applyTheme, useTheme, loadAllThemes, art, artOf, THEME_IDS, DEFAULT_THEME, cachedTheme, rememberTheme } from "./theme.js";
+import { applyTheme, useTheme, loadAllThemes, art, artOf, THEME_IDS, DEFAULT_THEME, SHELL_THEME, cachedTheme, rememberTheme } from "./theme.js";
 import { getSb, loadScript, call, currentUser, displayName, toEmail, guestToken, setGuestToken, clearGuestToken } from "./api.js";
 // v1.0.18: the camera modules (camera.js, filters.js, preview.js) load when the camera opens (prefetched while idle on guest pages)
 import { enqueue, pending, flush } from "./queue.js";
@@ -148,11 +148,11 @@ async function route() {
   const [path, qs] = hash.split("?");
   const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
   const q = new URLSearchParams(qs || "");
-  // v1.0.13: host app shell = pixel; an event's pages (guest join/camera/roll/recovery, host dashboard) use that event's theme.
+  // v1.0.29: app shell (no event code) = the Darkroom look (SHELL_THEME, not an event theme). v1.0.13: an event's pages (guest join/camera/roll/recovery, host dashboard) use that event's theme.
   // The theme last seen for the code is applied at once; the API answer then confirms it.
   const evCode = ["e", "ev", "recover"].includes(parts[0]) && parts[1] ? parts[1] : null;
   if (parts[0] === "new" || parts[0] === "ev") await loadAllThemes(); // theme picker + the event's own theme (host pages)
-  await useTheme(evCode ? cachedTheme(evCode) : DEFAULT_THEME);
+  await useTheme(evCode ? cachedTheme(evCode) : SHELL_THEME);
   // v1.0.16: the installed Android app (start_url ./) reopens the last event this device joined/viewed
   if ((parts[0] === "e" || parts[0] === "ev") && /^[A-Za-z0-9]{3,12}$/.test(parts[1] || "")) inst.rememberLast(`#/${parts[0]}/${parts[1].toUpperCase()}`);
   // ?e=CODE stays in the address only on the join page (iOS "Add to Home Screen" saves the current URL)
@@ -272,19 +272,24 @@ async function viewEvents() {
   const groups = { live: [], upcoming: [], ended: [] };
   for (const e of evs) groups[evStatus(e)].push(e);
   groups.upcoming.sort((a, b) => a.ends_at.localeCompare(b.ends_at));
-  const item = (e) => `
-    <a class="evitem" href="#/ev/${e.code}">
-      <div class="ev-ic">${art("cameraArt")}</div>
+  // v1.0.29: a shell theme may draw each event as its own strip (Darkroom: a film negative with the event's thumbs,
+  // e.thumbs from my_events, else empty frames); themes without eventStrip keep the camera icon
+  const item = (e) => {
+    const strip = art("eventStrip", e.purged ? [] : (e.thumbs || []), e.code);
+    return `
+    <a class="evitem${strip ? " has-strip" : ""}" href="#/ev/${e.code}">
+      ${strip || `<div class="ev-ic">${art("cameraArt")}</div>`}
       <div class="grow">
         <div class="ev-t">${esc(e.name)}</div>
-        <div class="ev-s">${fmtDate(e.event_date)}</div>
-        <div class="ev-s">${e.cameras_used}/${e.cameras} ${t("cams_used")} · ${e.purged ? 0 : e.photos} ${t("photos")}</div>
+        <div class="ev-s ev-date">${fmtDate(e.event_date)}</div>
+        <div class="ev-s ev-nums"><span>${e.purged ? 0 : e.photos} ${t("photos")}</span> · <span>${e.cameras_used}/${e.cameras} ${t("cams_used")}</span></div>
         ${e.purged ? `<div class="ev-purge gone">${t("purged_t")}</div>` : e.ended ? `<div class="ev-purge">${t("purge_card", { time: fmtDateTime(e.purge_at) })}</div>` : ""}
         <div class="ev-p">${pill(e)}</div>
       </div>
     </a>`;
+  };
   const sect = (k) => (groups[k].length ? `<div class="sect-t">${t(k).toUpperCase()}</div><div class="evlist">${groups[k].map(item).join("")}</div>` : "");
-  render(shell({ hero: "small", back: "#/", body: `
+  render(shell({ hero: "small", back: "#/", page: "events", body: `
     <section class="card">
       <h1 style="margin:0">${t("my_events")}</h1>
       <p class="muted small" style="margin:6px 0 14px">${esc(displayName(u))}</p>

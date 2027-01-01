@@ -303,7 +303,18 @@ const actions: Record<string, (b: any, req: Request, ip: string) => Promise<unkn
       select e.*, (select count(*)::int from eventcam.guests g where g.event_id = e.id) used,
              (select count(*)::int from eventcam.photos p where p.event_id = e.id and p.status = 'done') photos
       from eventcam.events e where e.owner_id = ${u.id} order by e.ends_at desc limit 500`;
-    return { events: rows.map((e: any) => ({ ...publicEvent(e, e.used), photos: e.photos, created_at: e.created_at })) };
+    // v1.0.29 (Darkroom My events): up to 4 small thumbs per event for the film-negative cards, only for the 20 newest events
+    // that still have photos (keeps signing + egress small). Older / purged / empty events get none (placeholder frames).
+    const withPh = rows.filter((e: any) => e.photos > 0 && !e.photos_purged_at).slice(0, 20).map((e: any) => e.id);
+    const th = withPh.length ? await sql`
+      select event_id, thumb_path from (
+        select event_id, thumb_path, row_number() over (partition by event_id order by taken_at desc) rn
+        from eventcam.photos where status = 'done' and event_id = any(${withPh})) x
+      where rn <= 4` : [];
+    const turls = th.length ? await signMany(th.map((p: any) => p.thumb_path)) : {};
+    const thumbs: Record<string, string[]> = {};
+    for (const p of th as any[]) if (turls[p.thumb_path]) (thumbs[p.event_id] ||= []).push(turls[p.thumb_path]);
+    return { events: rows.map((e: any) => ({ ...publicEvent(e, e.used), photos: e.photos, created_at: e.created_at, thumbs: thumbs[e.id] ?? [] })) };
   },
 
   async create_event(b, req) {
